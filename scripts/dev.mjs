@@ -6,6 +6,11 @@ import { createOsmApi } from './osm-api.mjs';
 
 const osmApi = createOsmApi();
 const assets = new Set(['/.dev-cache/main.js', '/.dev-cache/main.css']);
+const publicAssets = new Set([
+  '/offline/monaco-portier.json',
+  '/textures/asphalt-color.webp', '/textures/asphalt-normal.webp',
+  '/textures/paving-color.webp', '/textures/paving-normal.webp',
+]);
 
 const root = process.cwd();
 const port = Number(process.env.PORT || 5173);
@@ -19,6 +24,7 @@ const MIME = {
   '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
 };
 
 const ctx = await esbuild.context({
@@ -47,13 +53,13 @@ const server = createServer((req, res) => {
     return;
   }
 
-  const isOfflinePack = urlPath === '/offline/monaco-portier.json';
-  if (!assets.has(urlPath) && !isOfflinePack) {
+  const isPublicAsset = publicAssets.has(urlPath);
+  if (!assets.has(urlPath) && !isPublicAsset) {
     res.writeHead(404);
     res.end('Not found');
     return;
   }
-  const filePath = join(root, isOfflinePack ? 'public' : '', urlPath.slice(1));
+  const filePath = join(root, isPublicAsset ? 'public' : '', urlPath.slice(1));
   if (!existsSync(filePath)) {
     res.writeHead(404);
     res.end('Not found');

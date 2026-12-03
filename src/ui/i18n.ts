@@ -28,6 +28,7 @@ const messages = {
   sprint: ['Sprint / Descend', '冲刺 / 下降'],
   vehicleAction: ['Enter / Take Vehicle', '上车 / 劫车'],
   buildingAction: ['Enter / Rob Building', '进入 / 抢劫建筑'],
+  greetAction: ['Greet', '问候行人'],
   clickKey: ['Click', '点击'],
   aim: ['Aim & Fire', '瞄准与射击'],
   weapons: ['Weapons', '切换武器'],

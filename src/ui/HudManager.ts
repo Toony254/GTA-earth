@@ -36,6 +36,7 @@ const controlsMarkup = `
       <span><kbd>Shift</kbd> <span data-i18n="sprint"></span></span>
       <span><kbd>F</kbd> <span data-i18n="vehicleAction"></span></span>
       <span><kbd>E</kbd> <span data-i18n="buildingAction"></span></span>
+      <span><kbd>G</kbd> <span data-i18n="greetAction"></span></span>
       <span><kbd data-i18n="clickKey"></kbd> <span data-i18n="aim"></span></span>
       <span><kbd>1–4</kbd> <span data-i18n="weapons"></span></span>
       <span><kbd>Tab</kbd> <span data-i18n="menuAction"></span></span>`;

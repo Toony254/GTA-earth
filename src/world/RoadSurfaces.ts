@@ -1,9 +1,24 @@
 import * as THREE from 'three/webgpu';
 import { area, Clipper64, ClipType, FillRule, PolyTree64, type Path64, type PolyPath64 } from 'clipper2-ts';
+import type { RoadData } from '../types';
 import type { RoadPoint } from './RoadElevation';
 
 export type RoadSection = [RoadPoint, RoadPoint];
 export const ROAD_SURFACE_OFFSET = 0.07;
+export const CURB_HEIGHT = 0.11;
+
+export function sidewalkWidths(road: RoadData): [left: number, right: number] {
+  if (road.kind === 'footway' || road.kind === 'motorway' || road.tunnel || road.width < 4) return [0, 0];
+  const explicit = road.sidewalk;
+  const urbanStreet = road.kind === 'primary' || road.kind === 'secondary' ||
+    (road.highway === 'residential' && Boolean(road.name));
+  const inferred = !explicit && urbanStreet && road.width >= 6.5 && !road.bridge;
+  const width = Math.min(road.width * 0.19, 1.55);
+  return [
+    explicit === 'both' || explicit === 'left' || inferred ? width : 0,
+    explicit === 'both' || explicit === 'right' || inferred ? width : 0,
+  ];
+}
 const TUNNEL_CLEARANCE = 4.6;
 export const GROUND_GRID = 100;
 
@@ -33,6 +48,12 @@ export class RoadMesh {
   readonly coordinates: number[] = [];
   readonly indices: number[] = [];
 
+  triangle(a: RoadPoint, b: RoadPoint, c: RoadPoint): void {
+    const base = this.coordinates.length / 3;
+    this.coordinates.push(...a, ...b, ...c);
+    this.indices.push(base, base + 1, base + 2);
+  }
+
   quad(a: RoadPoint, b: RoadPoint, c: RoadPoint, d: RoadPoint): void {
     const base = this.coordinates.length / 3;
     this.coordinates.push(...a, ...b, ...c, ...d);
@@ -47,9 +68,17 @@ export class RoadMesh {
     }
   }
 
-  geometry(): THREE.BufferGeometry {
+  geometry(tileMeters?: number): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.coordinates, 3));
+    if (tileMeters) {
+      const uvs = new Float32Array(this.coordinates.length / 3 * 2);
+      for (let i = 0, u = 0; i < this.coordinates.length; i += 3) {
+        uvs[u++] = this.coordinates[i] / tileMeters;
+        uvs[u++] = -this.coordinates[i + 2] / tileMeters;
+      }
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    }
     geometry.setIndex(this.indices);
     geometry.computeVertexNormals();
     return geometry;
@@ -105,8 +134,9 @@ export function addRoadStructures(sections: RoadSection[], bridge: boolean, tunn
     const wallB = atHeight(b, Math.max(y0, top0));
     const wallC = atHeight(c, Math.max(y1, top1));
     const wallD = atHeight(d, Math.max(y1, top1));
-    structures.quad(a, wallA, wallD, d);
-    structures.quad(b, c, wallC, wallB);
+    // Face the cut from the road, not from inside the surrounding ground.
+    structures.quad(a, d, wallD, wallA);
+    structures.quad(b, wallB, wallC, c);
     if (tunnel && Math.max(y0, y1) <= -TUNNEL_CLEARANCE) {
       structures.quad(wallA, wallD, wallC, wallB);
     }
@@ -114,7 +144,22 @@ export function addRoadStructures(sections: RoadSection[], bridge: boolean, tunn
 }
 
 export function addTerrainRoadStructures(sections: RoadSection[], bridge: boolean, tunnel: boolean,
-  ground: (x: number, z: number) => number, structures: RoadMesh, openings: Path64[]): void {
+  ground: (x: number, z: number) => number, structures: RoadMesh, openings: Path64[], retaining?: RoadMesh): void {
+  const addCutWall = (start: RoadPoint, end: RoadPoint): void => {
+    if (!retaining) return;
+    const count = Math.ceil(Math.hypot(end[0] - start[0], end[2] - start[2]));
+    const point = (i: number): RoadPoint => start.map((v, axis) => v + (end[axis] - v) * i / count) as RoadPoint;
+    const top = (p: RoadPoint): RoadPoint => atHeight(p, Math.max(p[1], ground(p[0], p[2]) + 0.035));
+    let a = start;
+    let upperA = top(a);
+    for (let i = 1; i <= count; i++) {
+      const b = point(i);
+      const upperB = top(b);
+      if (upperA[1] > a[1] || upperB[1] > b[1]) retaining.quad(a, b, upperB, upperA);
+      a = b;
+      upperA = upperB;
+    }
+  };
   for (let i = 1; i < sections.length; i++) {
     const [a, b] = sections[i - 1];
     const [d, c] = sections[i];
@@ -136,7 +181,13 @@ export function addTerrainRoadStructures(sections: RoadSection[], bridge: boolea
       const ring = [a, b, c, d].map(([x, , z]) => ({ x: Math.round(x * GROUND_GRID), y: Math.round(z * GROUND_GRID) }));
       const signedArea = area(ring);
       if (signedArea < 0) ring.reverse();
-      if (signedArea !== 0) openings.push(ring);
+      if (signedArea !== 0) {
+        openings.push(ring);
+        if (!bridge && !tunnel) {
+          addCutWall(a, d);
+          addCutWall(c, b);
+        }
+      }
     }
     if (tunnel) {
       const roofA = atHeight(a, a[1] + (covered ? TUNNEL_CLEARANCE : Math.max(0, Math.min(depthA, TUNNEL_CLEARANCE))));
@@ -144,8 +195,8 @@ export function addTerrainRoadStructures(sections: RoadSection[], bridge: boolea
       const roofD = atHeight(d, d[1] + (covered ? TUNNEL_CLEARANCE : Math.max(0, Math.min(depthD, TUNNEL_CLEARANCE))));
       const roofC = atHeight(c, roofD[1]);
       if (roofA[1] > a[1] || roofD[1] > d[1]) {
-        structures.quad(a, roofA, roofD, d);
-        structures.quad(b, c, roofC, roofB);
+        structures.quad(a, d, roofD, roofA);
+        structures.quad(b, roofB, roofC, c);
         if (covered) structures.quad(roofA, roofD, roofC, roofB);
       }
     }

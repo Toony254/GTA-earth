@@ -17,11 +17,20 @@ DISK_INDEXES = {"dense_file_array", "sparse_file_array"}
 WAY_TAGS = {"natural": "water", "waterway": "riverbank", "leisure": "park", "landuse": "grass"}
 AMENITIES = {"bank", "atm", "police", "hospital", "clinic", "fuel"}
 AEROWAYS = {"aerodrome", "helipad", "runway"}
+STREET_NODES = {
+    "highway": {"crossing", "traffic_signals", "street_lamp"},
+    "natural": {"tree"},
+    "amenity": {"bench", "waste_basket"},
+    "barrier": {"bollard"},
+}
 PLACE_TYPES = {"city", "town", "village", "hamlet", "suburb", "neighbourhood", "quarter"}
 PLACE_NAMES = ("name", "name:en", "name:zh", "name:ja")
 RUNTIME_TAGS = {
     "highway", "building", *WAY_TAGS, "amenity", "shop", "aeroway", "name",
     "oneway", "junction", "width", "layer", "bridge", "tunnel", "building:levels", "height",
+    "surface", "lanes", "lane_markings", "lit", "sidewalk", "sidewalk:left", "sidewalk:right", "sidewalk:both",
+    "building:material", "building:colour", "roof:shape", "roof:material", "roof:colour",
+    "barrier", "crossing", "crossing:markings", "footway", "foot", "access",
 }
 SCHEMA = """
 CREATE TABLE features(id INTEGER PRIMARY KEY, element TEXT NOT NULL);
@@ -104,7 +113,8 @@ class Importer:
 
     def node(self, node):
         tags = node.tags
-        is_poi = ("shop" in tags or tags.get("amenity") in AMENITIES or tags.get("aeroway") in AEROWAYS)
+        is_poi = ("shop" in tags or tags.get("amenity") in AMENITIES or tags.get("aeroway") in AEROWAYS
+                  or any(tags.get(key) in values for key, values in STREET_NODES.items()))
         is_place = tags.get("place") in PLACE_TYPES
         if not (is_poi or is_place):
             return
@@ -186,7 +196,7 @@ def import_osm(source, target, index_type, index_dir, batch_size, osmium):
             db.executescript("PRAGMA journal_mode=DELETE; PRAGMA cache_size=-32768;" + SCHEMA)
             handler = Handler(db, batch_size)
             filters = [osmium.filter.KeyFilter("place", "shop", "amenity", "aeroway", "highway",
-                                               "building", *WAY_TAGS)]
+                                               "building", "barrier", *WAY_TAGS)]
             if index_type in DISK_INDEXES:
                 with tempfile.TemporaryDirectory(prefix="osm-locations-", dir=index_dir or staging) as scratch:
                     if "," in scratch:

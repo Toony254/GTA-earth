@@ -1,5 +1,6 @@
 import type { RoadData } from '../types';
 import { buildRoadProfiles, roadNodeKey, type RoadPoint } from './RoadElevation';
+import { CURB_HEIGHT, ROAD_SURFACE_OFFSET, sidewalkWidths } from './RoadSurfaces';
 
 export interface RoadNode {
   id: number;
@@ -15,6 +16,7 @@ export class RoadNetwork {
   readonly drivableNodes: RoadNode[] = [];
   readonly pedestrianNodes: RoadNode[] = [];
   private readonly drivableSegments: Array<[RoadPoint, RoadPoint]> = [];
+  private readonly walkEdges = new Map<string, { offsets: [number, number]; footway: boolean }>();
 
   constructor(roads: RoadData[], profiles = buildRoadProfiles(roads)) {
     const keys = new Map<string, RoadNode>();
@@ -36,7 +38,10 @@ export class RoadNetwork {
       const profile = profiles.get(road) ?? [];
       const heights = new Map(profile.map(([x, y, z]) => [roadNodeKey([x, z]), y]));
       const canDrive = road.kind !== 'footway';
-      const canWalk = road.kind !== 'motorway';
+      const canWalk = road.footAccess ?? (road.kind !== 'motorway' && (!road.tunnel || !canDrive));
+      const [leftWidth, rightWidth] = sidewalkWidths(road);
+      const left = leftWidth ? road.width / 2 - leftWidth / 2 : 0;
+      const right = rightWidth ? road.width / 2 - rightWidth / 2 : 0;
       if (canDrive) {
         for (let i = 1; i < profile.length; i++) {
           const a = profile[i - 1];
@@ -55,6 +60,11 @@ export class RoadNetwork {
         if (canWalk) {
           link(a.pedestrianNeighbors, b);
           link(b.pedestrianNeighbors, a);
+          const forward = `${a.id}:${b.id}`;
+          if (!this.walkEdges.get(forward)?.footway) {
+            this.walkEdges.set(forward, { offsets: [left, right], footway: !canDrive });
+            this.walkEdges.set(`${b.id}:${a.id}`, { offsets: [right, left], footway: !canDrive });
+          }
         }
       }
     }
@@ -82,7 +92,21 @@ export class RoadNetwork {
     const edges = mode === 'vehicle' ? node.neighbors : node.pedestrianNeighbors;
     const preferred = edges.filter((id) => id !== prevId);
     const candidates = preferred.length > 0 ? preferred : edges;
-    return this.nodes[candidates[Math.floor(Math.random() * candidates.length)]] ?? null;
+    const paths = mode === 'pedestrian' ? candidates.filter(id => this.walkEdges.get(`${node.id}:${id}`)?.footway) : [];
+    const options = paths.length ? paths : candidates;
+    return this.nodes[options[Math.floor(Math.random() * options.length)]] ?? null;
+  }
+
+  getPedestrianWaypoint(from: RoadNode, to: RoadNode, preferLeft: boolean, start = false): RoadPoint {
+    const [left, right] = this.walkEdges.get(`${from.id}:${to.id}`)?.offsets ?? [0, 0];
+    const offset = left > 0 && (preferLeft || right === 0) ? left : -right;
+    const length = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+    const anchor = start ? from : to;
+    return [
+      anchor.x + (to.z - from.z) / length * offset,
+      anchor.y + ROAD_SURFACE_OFFSET + (offset ? CURB_HEIGHT : 0),
+      anchor.z - (to.x - from.x) / length * offset,
+    ];
   }
 
   getNearestDrivablePoint(x: number, z: number, y = 0): { x: number; y: number; z: number } {

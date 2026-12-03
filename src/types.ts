@@ -32,6 +32,12 @@ export interface BuildingData {
   amenity?: string;
   shop?: string;
   poiKind?: PoiKind;
+  buildingType?: string;
+  facadeMaterial?: string;
+  roofShape?: string;
+  roofMaterial?: string;
+  facadeColor?: string;
+  roofColor?: string;
 }
 
 export interface RoadData {
@@ -46,6 +52,22 @@ export interface RoadData {
   kind: 'motorway' | 'primary' | 'secondary' | 'residential' | 'footway';
   oneway: boolean;
   name?: string;
+  highway?: string;
+  surface?: string;
+  lanes?: number;
+  laneMarkings?: boolean;
+  lit?: boolean;
+  sidewalk?: 'left' | 'right' | 'both' | 'none';
+  footAccess?: boolean;
+  junction?: string;
+}
+
+export interface StreetFeature {
+  id: number;
+  kind: 'crossing' | 'signal' | 'lamp' | 'tree' | 'bench' | 'bin' | 'bollard';
+  x: number;
+  z: number;
+  marked?: boolean;
 }
 
 export interface AreaData {
@@ -88,4 +110,5 @@ export interface CityData {
   roads: RoadData[];
   areas: AreaData[];
   pois: PoiData[];
+  streetFeatures?: StreetFeature[];
 }

@@ -1,11 +1,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createOsmApi } from './osm-api.mjs';
 
 const name = 'Monaco · Portier';
 const origin = { lat: 43.7410657, lon: 7.429969 };
 const radius = 580;
-const output = new URL('../public/offline/monaco-portier.json', import.meta.url);
+const output = process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : new URL('../public/offline/monaco-portier.json', import.meta.url);
 const api = createOsmApi();
 const server = createServer((req, res) => {
   if (!api.handle(req, res)) res.writeHead(404).end();

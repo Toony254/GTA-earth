@@ -1,7 +1,7 @@
 import { GeoProjection } from './GeoProjection';
 import { fetchOnlineTerrain } from './OnlineTerrain';
 import { readTerrainGrid } from './Terrain';
-import type { AreaData, BuildingData, CityData, LatLon, PoiData, PoiKind, RoadData } from '../types';
+import type { AreaData, BuildingData, CityData, LatLon, PoiData, PoiKind, RoadData, StreetFeature } from '../types';
 
 interface OverpassElement {
   type: 'node' | 'way' | 'relation';
@@ -47,6 +47,32 @@ function mapRoadKind(highway: string): RoadData['kind'] | null {
   if (['residential', 'unclassified', 'service', 'living_street'].includes(highway)) return 'residential';
   if (['pedestrian', 'footway', 'path', 'cycleway'].includes(highway)) return 'footway';
   return null;
+}
+
+function sidewalkSide(tags: Record<string, string>, reversed: boolean): RoadData['sidewalk'] {
+  const side = tags.sidewalk;
+  const allowed = (key: string, included: boolean): boolean => {
+    const value = tags[key];
+    return value === undefined ? included : value === 'yes';
+  };
+  const both = side === 'both' || side === 'yes' || tags['sidewalk:both'] === 'yes';
+  const left = allowed('sidewalk:left', both || side === 'left');
+  const right = allowed('sidewalk:right', both || side === 'right');
+  if (left && right) return 'both';
+  if (left || right) return left !== reversed ? 'left' : 'right';
+  return side !== undefined || tags['sidewalk:left'] !== undefined || tags['sidewalk:right'] !== undefined ||
+    tags['sidewalk:both'] !== undefined ? 'none' : undefined;
+}
+
+function streetFeatureKind(tags: Record<string, string>): StreetFeature['kind'] | undefined {
+  if (tags.highway === 'crossing') return 'crossing';
+  if (tags.highway === 'traffic_signals') return 'signal';
+  if (tags.highway === 'street_lamp') return 'lamp';
+  if (tags.natural === 'tree') return 'tree';
+  if (tags.amenity === 'bench') return 'bench';
+  if (tags.amenity === 'waste_basket') return 'bin';
+  if (tags.barrier === 'bollard') return 'bollard';
+  return undefined;
 }
 
 function parseMeters(value?: string): number | undefined {
@@ -103,6 +129,7 @@ export function parseOverpassJson(
   const roads: RoadData[] = [];
   const areas: AreaData[] = [];
   const pois: PoiData[] = [];
+  const streetFeatures: StreetFeature[] = [];
 
   for (const el of elements) {
     const tags = el.tags;
@@ -118,6 +145,7 @@ export function parseOverpassJson(
           const width = parseMeters(tags.width);
           const ids = el.nodes?.length === pts.length ? el.nodes : undefined;
           const layer = Number(tags.layer);
+          const lanes = Number(tags.lanes);
           roads.push({
             id: `road-${el.id}`,
             points: reversed ? [...pts].reverse() : pts,
@@ -131,6 +159,15 @@ export function parseOverpassJson(
             bridge: Boolean(tags.bridge && tags.bridge !== 'no'),
             tunnel: Boolean(tags.tunnel && tags.tunnel !== 'no'),
             name: tags.name,
+            highway: tags.highway,
+            surface: tags.surface,
+            lanes: Number.isInteger(lanes) && lanes >= 1 && lanes <= 12 ? lanes : undefined,
+            laneMarkings: tags.lane_markings === 'no' ? false : tags.lane_markings === 'yes' ? true : undefined,
+            lit: tags.lit === 'no' ? false : tags.lit === 'yes' ? true : undefined,
+            sidewalk: sidewalkSide(tags, reversed),
+            footAccess: ['no', 'private'].includes(tags.foot ?? tags.access) ? false :
+              ['yes', 'designated', 'permissive'].includes(tags.foot) ? true : undefined,
+            junction: tags.junction,
           });
         }
         continue;
@@ -164,6 +201,12 @@ export function parseOverpassJson(
           amenity: tags.amenity,
           shop: tags.shop,
           poiKind,
+          buildingType: tags.building,
+          facadeMaterial: tags['building:material'],
+          roofShape: tags['roof:shape'],
+          roofMaterial: tags['roof:material'],
+          facadeColor: tags['building:colour'],
+          roofColor: tags['roof:colour'],
         });
 
         if (poiKind) {
@@ -195,6 +238,16 @@ export function parseOverpassJson(
         });
       }
     } else if (tags && (el.lat !== undefined || el.center !== undefined)) {
+      if (el.type === 'node') {
+        const kind = streetFeatureKind(tags);
+        if (kind && Number.isFinite(el.lat) && Number.isFinite(el.lon)) {
+          const [x, z] = proj.toLocal(el.lat!, el.lon!);
+          const markings = tags['crossing:markings'];
+          const marked = kind !== 'crossing' ? undefined : markings !== undefined ? markings !== 'no' :
+            tags.crossing === 'unmarked' ? false : ['marked', 'zebra'].includes(tags.crossing) ? true : undefined;
+          streetFeatures.push({ id: el.id, kind, x, z, marked });
+        }
+      }
       const poiKind = classifyPoi(tags);
       if (poiKind) {
         const lat = el.lat ?? el.center!.lat;
@@ -228,6 +281,7 @@ export function parseOverpassJson(
     roads,
     areas,
     pois: filteredPois,
+    streetFeatures,
   };
 }
 
@@ -432,7 +486,9 @@ async function fetchOnlineElements(origin: LatLon, radius: number, signal: Abort
     way[highway]${area};way[building]${area};way[natural=water]${area};
     way[waterway=riverbank]${area};way[leisure=park]${area};way[landuse=grass]${area};
     node[amenity~"^(bank|atm|police|hospital|clinic|fuel)$"]${area};node[shop]${area};
-    node[aeroway~"^(aerodrome|helipad)$"]${area};
+    node[aeroway~"^(aerodrome|helipad)$"]${area};node[natural=tree]${area};
+    node[highway~"^(crossing|traffic_signals|street_lamp)$"]${area};
+    node[amenity~"^(bench|waste_basket)$"]${area};node[barrier=bollard]${area};
   );out geom ${onlineFeatureLimit + 1};`;
   for (const server of overpassServers) {
     const url = `${server}?${new URLSearchParams({ data: query })}`;

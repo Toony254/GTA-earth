@@ -239,6 +239,9 @@ export class Game {
       if (e.code === 'KeyE') {
         this.handlePoiInteract();
       }
+      if (e.code === 'KeyG' && !e.repeat) {
+        this.greetPedestrian();
+      }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -505,6 +508,7 @@ export class Game {
     // 4. Camera, Portals, Rain & Audio Siren
     this.player.updateCamera(this.gfx.camera, dt);
     this.builder.animatePortals(now / 1000);
+    if (!this.interiors.isInside) this.builder.updateDetail(playerPos.x, playerPos.z);
     this.gfx.updateFrame(playerPos.x, playerPos.z, dt);
     this.sound.updateSiren(this.npcs.wantedStars > 0 && !this.interiors.isInside, dt);
 
@@ -556,6 +560,23 @@ export class Game {
     }
   }
 
+  private greetPedestrian(): void {
+    if (this.player.currentVehicle || this.player.wasted || this.interiors.isInside) return;
+    const pedestrian = this.npcs.findGreetingTarget(this.player.getPosition());
+    if (!pedestrian) return;
+    let destination: PoiData | undefined;
+    let distance = 65;
+    for (const poi of this.city?.pois ?? []) {
+      const nearby = Math.hypot(pedestrian.pos.x - poi.x, pedestrian.pos.z - poi.z);
+      if (nearby < 5 || nearby >= distance) continue;
+      destination = poi;
+      distance = nearby;
+    }
+    this.player.greetAt(pedestrian.pos);
+    this.npcs.greet(pedestrian, destination);
+    this.hud.showBanner(() => destination ? gameText('directions', poiDisplayName(destination)) : gameText('greeting'), 2400);
+  }
+
   private updatePrompt(playerPos: THREE.Vector3): void {
     if (this.interiors.isInside) {
       if (playerPos.distanceTo(this.interiors.vaultPos) < 4.2 && !this.interiors.robbedDone) {
@@ -592,7 +613,8 @@ export class Game {
       return;
     }
 
-    this.hud.setPrompt(null);
+    this.hud.setPrompt(!this.player.currentVehicle && !this.player.wasted && this.npcs.findGreetingTarget(playerPos)
+      ? () => gameText('greet') : null);
   }
 
   private updateProjectiles(dt: number): void {

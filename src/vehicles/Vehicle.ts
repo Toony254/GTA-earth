@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { VehicleKind } from '../types';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
-import { CityMaterials } from '../renderer/CityMaterials';
+import { RoadVehicleVisuals } from './RoadVehicleVisuals';
+import { addTankChassis, addPlaneShell, addHelicopterShell, addHelicopterRotors } from './SpecialVehicleVisuals';
 
 export interface VehicleInput {
   throttle: number; // -1..1
@@ -52,11 +53,13 @@ export class Vehicle {
 
   private turretMesh: THREE.Group | null = null;
   private barrelMesh: THREE.Group | null = null;
-  private rotorMain: THREE.Object3D | null = null;
-  private rotorTail: THREE.Object3D | null = null;
+  private rotorMain: THREE.Group | null = null;
+  private rotorTail: THREE.Group | null = null;
   private sirenRed: THREE.Mesh | null = null;
   private sirenBlue: THREE.Mesh | null = null;
-  private wheels: THREE.Mesh[] = [];
+  private roadVisuals: RoadVehicleVisuals | null = null;
+  private readonly ownedGeometries = new Set<THREE.BufferGeometry>();
+  private readonly ownedMaterials = new Set<THREE.Material>();
   private sirenClock = 0;
   private turretYaw = 0;
 
@@ -117,89 +120,27 @@ export class Vehicle {
                 ? 0x1e293b
                 : SEDAN_PALETTE[Math.floor(Math.random() * SEDAN_PALETTE.length)]);
 
-    const paintMat = new THREE.MeshStandardMaterial({ color: paintColor, roughness: 0.3, metalness: 0.55 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.9 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.8 });
-    const headMat = CityMaterials.makeGlowNodeMaterial(0xfff4cc, 2.2);
-    const tailMat = CityMaterials.makeGlowNodeMaterial(0xff2244, 2.0);
-
     if (this.kind === 'sports' || this.kind === 'sedan' || this.kind === 'police') {
-      const h = this.kind === 'sports' ? 0.62 : 0.72;
-      const bodyGeo = new THREE.BoxGeometry(2.0, h, 4.4);
-      const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
-      bodyMesh.position.y = -0.1;
-      bodyMesh.castShadow = true;
-      this.mesh.add(bodyMesh);
+      const { hx, hy } = VEHICLE_SPECS[this.kind];
+      const visuals = new RoadVehicleVisuals(this.kind, paintColor, hx, hy);
+      this.roadVisuals = visuals;
+      this.sirenRed = visuals.sirenRed ?? null;
+      this.sirenBlue = visuals.sirenBlue ?? null;
+      this.mesh.add(visuals.root);
+      return;
+    }
 
-      if (this.kind === 'police') {
-        const doorGeo = new THREE.BoxGeometry(2.04, h * 0.92, 1.9);
-        const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-        const doors = new THREE.Mesh(doorGeo, whiteMat);
-        doors.position.y = -0.08;
-        this.mesh.add(doors);
-      }
+    const paintMat = new THREE.MeshStandardMaterial({ color: paintColor, vertexColors: true, roughness: 0.48, metalness: 0.20 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x547b93, vertexColors: true, roughness: 0.26, metalness: 0.12 });
+    const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 });
 
-      const cabinGeo = new THREE.BoxGeometry(1.7, this.kind === 'sports' ? 0.48 : 0.56, 2.1);
-      const cabin = new THREE.Mesh(cabinGeo, glassMat);
-      cabin.position.set(0, h * 0.55, -0.15);
-      cabin.castShadow = true;
-      this.mesh.add(cabin);
-
-      if (this.kind === 'sports') {
-        const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.4), darkMat);
-        spoiler.position.set(0, 0.52, -1.95);
-        this.mesh.add(spoiler);
-      }
-
-      if (this.kind === 'police') {
-        const redMat = CityMaterials.makeGlowNodeMaterial(0xff2030, 2.5);
-        const blueMat = CityMaterials.makeGlowNodeMaterial(0x2080ff, 2.5);
-        this.sirenRed = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), redMat);
-        this.sirenRed.position.set(-0.36, 0.82, -0.1);
-        this.sirenBlue = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), blueMat);
-        this.sirenBlue.position.set(0.36, 0.82, -0.1);
-        this.mesh.add(this.sirenRed, this.sirenBlue);
-      }
-
-      // Headlights & Taillights
-      for (const sx of [-0.68, 0.68]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.18, 0.1), headMat);
-        hl.position.set(sx, -0.05, 2.2);
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.16, 0.1), tailMat);
-        tl.position.set(sx, -0.02, -2.2);
-        this.mesh.add(hl, tl);
-      }
-
-      // 4 Wheels
-      const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.28, 12);
-      wheelGeo.rotateZ(Math.PI / 2);
-      const offsets: Array<[number, number, number]> = [
-        [-1.02, -0.35, 1.38],
-        [1.02, -0.35, 1.38],
-        [-1.02, -0.35, -1.38],
-        [1.02, -0.35, -1.38],
-      ];
-      for (const [wx, wy, wz] of offsets) {
-        const w = new THREE.Mesh(wheelGeo, darkMat);
-        w.position.set(wx, wy, wz);
-        this.wheels.push(w);
-        this.mesh.add(w);
-      }
-    } else if (this.kind === 'tank') {
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.05, 5.6), paintMat);
-      hull.position.y = -0.2;
-      hull.castShadow = true;
-      this.mesh.add(hull);
-
-      for (const sx of [-1.5, 1.5]) {
-        const tread = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.85, 5.8), darkMat);
-        tread.position.set(sx, -0.45, 0);
-        this.mesh.add(tread);
-      }
-
+    if (this.kind === 'tank') {
+      addTankChassis(this.mesh, paintMat, trimMat);
+      const turretPaint = new THREE.MeshStandardMaterial({ color: paintColor, roughness: 0.48, metalness: 0.20 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.8 });
       this.turretMesh = new THREE.Group();
       this.turretMesh.position.set(0, 0.6, -0.1);
-      const turretBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 2.5), paintMat);
+      const turretBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 2.5), turretPaint);
       turretBody.castShadow = true;
       this.turretMesh.add(turretBody);
 
@@ -211,54 +152,25 @@ export class Vehicle {
       this.barrelMesh.add(tube);
       this.turretMesh.add(this.barrelMesh);
       this.mesh.add(this.turretMesh);
+      glassMat.dispose();
     } else if (this.kind === 'plane') {
-      const fuse = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 6.2), paintMat);
-      fuse.castShadow = true;
-      this.mesh.add(fuse);
-
-      const wings = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 2.1), paintMat);
-      wings.position.set(0, -0.08, -0.2);
-      wings.castShadow = true;
-      this.mesh.add(wings);
-
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 1.0), paintMat);
-      tail.position.set(0, 0.1, -2.7);
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.25, 1.1), paintMat);
-      fin.position.set(0, 0.7, -2.6);
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.55, 2.0), glassMat);
-      canopy.position.set(0, 0.62, 1.0);
-      const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.42, 0.4, 10), CityMaterials.makeGlowNodeMaterial(0x00e5ff, 2.5));
-      burner.rotation.x = Math.PI / 2;
-      burner.position.set(0, 0, -3.15);
-      this.mesh.add(tail, fin, canopy, burner);
+      addPlaneShell(this.mesh, paintMat, trimMat, glassMat);
     } else if (this.kind === 'helicopter') {
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.35, 3.2), paintMat);
-      pod.castShadow = true;
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.95, 1.4), glassMat);
-      canopy.position.set(0, 0.1, 1.25);
-      const boom = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 3.3), paintMat);
-      boom.position.set(0, 0.25, -2.7);
-      this.mesh.add(pod, canopy, boom);
-
-      for (const sx of [-0.85, 0.85]) {
-        const skid = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 3.4), darkMat);
-        skid.position.set(sx, -0.98, 0.2);
-        this.mesh.add(skid);
-      }
-
+      addHelicopterShell(this.mesh, paintMat, trimMat, glassMat);
       this.rotorMain = new THREE.Group();
       this.rotorMain.position.set(0, 0.95, 0);
-      const blade1 = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.06, 0.26), darkMat);
-      const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 7.2), darkMat);
-      this.rotorMain.add(blade1, blade2);
-      this.mesh.add(this.rotorMain);
-
       this.rotorTail = new THREE.Group();
       this.rotorTail.position.set(0.32, 0.4, -4.25);
-      const tBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.4, 0.16), darkMat);
-      this.rotorTail.add(tBlade);
-      this.mesh.add(this.rotorTail);
+      addHelicopterRotors(this.rotorMain, this.rotorTail, trimMat);
+      this.mesh.add(this.rotorMain, this.rotorTail);
     }
+
+    this.mesh.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        this.ownedGeometries.add(child.geometry);
+        if (!Array.isArray(child.material)) this.ownedMaterials.add(child.material);
+      }
+    });
   }
 
   getPosition(): THREE.Vector3 {
@@ -391,10 +303,7 @@ export class Vehicle {
       this.body.setAngvel({ x: 0, y: yawRate, z: 0 }, true);
     }
 
-    // Visual animations
-    for (const w of this.wheels) {
-      w.rotation.x += this.speed * dt * 2.2;
-    }
+    this.roadVisuals?.updateWheels(this.speed, input.steer, dt);
     if (this.rotorMain) this.rotorMain.rotation.y += dt * 28;
     if (this.rotorTail) this.rotorTail.rotation.x += dt * 36;
 
@@ -425,18 +334,23 @@ export class Vehicle {
     this.mesh.quaternion.set(r.x, r.y, r.z, r.w);
   }
 
+  setVisualDistance(distanceMeters: number): void {
+    this.roadVisuals?.setDistance(distanceMeters);
+  }
+
   damage(amount: number): boolean {
     if (this.destroyed) return false;
     this.hp -= amount;
     if (this.hp <= 0) {
       this.hp = 0;
       this.destroyed = true;
-      this.mesh.traverse((o) => {
-        if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial) {
-          o.material = o.material.clone();
-          o.material.color.setHex(0x1f1f1f);
+      if (this.roadVisuals) {
+        this.roadVisuals.darken();
+      } else {
+        for (const material of this.ownedMaterials) {
+          if (material instanceof THREE.MeshStandardMaterial) material.color.setHex(0x1f1f1f);
         }
-      });
+      }
       return true;
     }
     return false;
@@ -444,6 +358,9 @@ export class Vehicle {
 
   dispose(): void {
     this.scene.remove(this.mesh);
+    this.roadVisuals?.dispose();
+    this.ownedGeometries.forEach(geometry => geometry.dispose());
+    this.ownedMaterials.forEach(material => material.dispose());
     this.physics.removeRigidBody(this.body);
   }
 }

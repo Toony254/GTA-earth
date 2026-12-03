@@ -50,12 +50,14 @@ npm run preview
 | 鼠标 / 方向键 | 瞄准或调整视角。点击游戏画面可锁定鼠标。 |
 | 鼠标左键 / `1`–`4` | 开火或攻击 / 切换拳头、手枪、冲锋枪或火箭筒。 |
 | `F` / `E` | 进入或离开载具 / 与建筑或室内设施互动。 |
+| `G` | 向附近的行人打招呼；他们会挥手回应，或指向附近的地标。 |
 | `Tab` | 打开菜单，选择地图、载具、天气、时间和语言。 |
 | `V` / `M` | 打开可选的街景照片预览 / 开关声音。 |
 
 ## 覆盖范围与数据署名
 
 - 游戏一次加载一个街区，范围约为所选地点周围 580 米。道路、建筑和兴趣点取决于数据来源及当地覆盖情况。公共服务有使用限制。高程覆盖范围和质量因地点而异。
-- 建筑外观和室内均由程序生成。游戏根据 OSM 标签和可用高程估算道路、桥面与隧道的位置和高度。尺寸和坡度均为游戏中的近似值。
+- 街景优先采用 OSM 提供的路面、车道、人行道和过街点标签；缺少标签时，按规则补充细节。近处建筑会显示窗户、饰边和商铺门面；行人和载具使用原创动画模型，并按距离调整细节。建筑外观、室内和未标注的街道设施并非由实拍街景重建。道路尺寸、桥梁高度及坡度仍是面向游戏的估算。
+- 沥青与人行道材质使用四张随游戏发布的 512 像素 WebP 色彩贴图和法线贴图，改编自 Poly Haven 的 [Asphalt Track](https://polyhaven.com/a/asphalt_track) 与 [Concrete Pavement](https://polyhaven.com/a/concrete_pavement)，均为 [CC0](https://polyhaven.com/license)。
 - 地图数据 © OpenStreetMap 贡献者，按开放数据库许可证（ODbL）提供。高程使用 Mapzen Terrain Tiles，遵循各地区数据源的条款。可选的 Mapillary 街景照片预览需要令牌和网络连接。[OpenStreetMap 版权与许可](https://www.openstreetmap.org/copyright) · [高程数据署名与许可](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) · [街区数据指南](world-assets/README.md)
 - 软件采用 MIT 许可证。[许可证](LICENSE)

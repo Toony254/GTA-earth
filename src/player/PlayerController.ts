@@ -4,6 +4,9 @@ import type { WeaponKind } from '../types';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { Vehicle } from '../vehicles/Vehicle';
 import { CityMaterials } from '../renderer/CityMaterials';
+import { createHumanModel, type HumanGesture } from '../actors/HumanModel';
+
+const PLAYER_HALF_HEIGHT = 0.9;
 
 export interface Projectile {
   mesh: THREE.Mesh;
@@ -48,45 +51,23 @@ export class PlayerController {
   cameraPitch = 0.25;
   wasted = false;
 
-  private leftLeg: THREE.Mesh;
-  private rightLeg: THREE.Mesh;
-  private rightArm: THREE.Mesh;
+  private readonly human = createHumanModel(15, 'player');
   private fireCooldown = 0;
-  private walkPhase = 0;
+  private gesture?: HumanGesture;
 
   constructor(private scene: THREE.Scene, private physics: PhysicsWorld) {
-    const { body } = physics.createDynamicBox(0, 2, 0, 0.38, 0.9, 0.38, 75, 0.8, 10);
+    const { body } = physics.createDynamicBox(0, 2, 0, 0.38, PLAYER_HALF_HEIGHT, 0.38, 75, 0.8, 10);
     body.setEnabledRotations(false, false, false, true);
     this.body = body;
-
-    // Stylized GTA protagonist mesh
-    const shirtMat = new THREE.MeshStandardMaterial({ color: 0x00c2cb, roughness: 0.6 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.65 });
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.34), shirtMat);
-    torso.position.y = 0.25;
-    torso.castShadow = true;
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.38, 0.36), skinMat);
-    head.position.y = 0.82;
-    head.castShadow = true;
-
-    const shades = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.14), new THREE.MeshStandardMaterial({ color: 0x09090b }));
-    shades.position.set(0, 0.85, 0.14);
-
-    this.leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.74, 0.26), pantsMat);
-    this.leftLeg.position.set(-0.16, -0.48, 0);
-    this.rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.74, 0.26), pantsMat);
-    this.rightLeg.position.set(0.16, -0.48, 0);
-
-    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.22), skinMat);
-    leftArm.position.set(-0.43, 0.25, 0);
-    this.rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.22), skinMat);
-    this.rightArm.position.set(0.43, 0.25, 0);
-
-    this.mesh.add(torso, head, shades, this.leftLeg, this.rightLeg, leftArm, this.rightArm);
+    this.human.root.position.y = -PLAYER_HALF_HEIGHT;
+    this.mesh.add(this.human.root);
     this.scene.add(this.mesh);
+  }
+
+  greetAt(pos: THREE.Vector3): void {
+    const player = this.getPosition();
+    this.mesh.rotation.y = Math.atan2(pos.x - player.x, pos.z - player.z);
+    this.gesture = 'wave';
   }
 
   get weaponLabel(): string {
@@ -149,7 +130,7 @@ export class PlayerController {
     if (keys.has('KeyD')) moveX += 1;
 
     const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-    const speed = sprint ? 14 : 8.2;
+    const speed = sprint ? 6.4 : 3.0;
 
     const vel = this.body.linvel();
     if (moveX !== 0 || moveZ !== 0) {
@@ -163,13 +144,9 @@ export class PlayerController {
       this.body.setLinvel({ x: dir.x * speed, y: vel.y, z: dir.z * speed }, true);
       this.mesh.rotation.y = Math.atan2(dir.x, dir.z);
 
-      this.walkPhase += dt * (sprint ? 14 : 9);
-      this.leftLeg.rotation.x = Math.sin(this.walkPhase) * 0.55;
-      this.rightLeg.rotation.x = -Math.sin(this.walkPhase) * 0.55;
     } else {
       this.body.setLinvel({ x: vel.x * 0.75, y: vel.y, z: vel.z * 0.75 }, true);
-      this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, 0, dt * 10);
-      this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, 0, dt * 10);
+
     }
 
     const t = this.body.translation();
@@ -179,6 +156,8 @@ export class PlayerController {
     }
 
     this.mesh.position.set(t.x, t.y, t.z);
+    this.human.update(dt, Math.hypot(vel.x, vel.z), 0, this.gesture);
+    this.gesture = undefined;
   }
 
   tryFireOnFoot(projectiles: Projectile[], onShot: (kind: WeaponKind) => void): boolean {
@@ -201,7 +180,7 @@ export class PlayerController {
     onShot(this.weapon);
 
     if (this.weapon === 'fist') {
-      this.rightArm.rotation.x = -1.2;
+      this.gesture = 'punch';
       return true;
     }
 

@@ -4,19 +4,23 @@ import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { Vehicle } from '../vehicles/Vehicle';
 import { Projectile } from '../player/PlayerController';
 import { CityMaterials } from '../renderer/CityMaterials';
+import { createHumanModel, type HumanGesture, type HumanModel } from '../actors/HumanModel';
 
 export interface Pedestrian {
   id: string;
-  mesh: THREE.Group;
+  human: HumanModel;
   pos: THREE.Vector3;
   target: RoadNode | null;
   prevNodeId?: number;
+  preferLeft: boolean;
   hp: number;
   isCop: boolean;
   panicTimer: number;
   shootTimer: number;
   speed: number;
   alive: boolean;
+  social?: { remaining: number; direction?: THREE.Vector3 };
+  greetCooldown: number;
 }
 
 export interface TrafficAgent {
@@ -26,7 +30,7 @@ export interface TrafficAgent {
   isPolice: boolean;
 }
 
-const SHIRT_COLORS = [0xe11d48, 0x2563eb, 0xf59e0b, 0x10b981, 0xa855f7, 0xf8fafc, 0xf97316];
+const GREETING_RANGE = 3.6;
 
 export class NpcManager {
   pedestrians: Pedestrian[] = [];
@@ -61,12 +65,22 @@ export class NpcManager {
       this.traffic.push({ vehicle: v, target: next, prevNodeId: node.id, isPolice: false });
     }
 
-    // Spawn 28 pedestrians
+    const nearby = network.pedestrianNodes.filter(node => {
+      const distance = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
+      return distance >= 4 && distance <= 18 && Math.abs(node.y - playerPos.y) < 2;
+    });
+    const occupied = new Set<number>();
     for (let i = 0; i < 28; i++) {
-      const node = network.getRandomPedestrianNode(playerPos.x, playerPos.z, 12, 300);
-      if (!node) continue;
-      const ped = this.createPedestrian(node.x, node.z, false, node.y);
-      ped.target = network.getNextNeighbor(node, undefined, 'pedestrian');
+      const node = (i < 4 ? nearby[i] : undefined) ?? network.getRandomPedestrianNode(playerPos.x, playerPos.z, 12, 300);
+      if (!node || occupied.has(node.id)) continue;
+      const next = network.getNextNeighbor(node, undefined, 'pedestrian');
+      if (!next) continue;
+      occupied.add(node.id);
+      const preferLeft = i % 2 === 0;
+      const [x, y, z] = network.getPedestrianWaypoint(node, next, preferLeft, true);
+      const ped = this.createPedestrian(x, z, false, y);
+      ped.preferLeft = preferLeft;
+      ped.target = next;
       ped.prevNodeId = node.id;
       this.pedestrians.push(ped);
     }
@@ -84,52 +98,36 @@ export class NpcManager {
   }
 
   private createPedestrian(x: number, z: number, isCop: boolean, y = 0): Pedestrian {
-    const g = new THREE.Group();
-    const shirtColor = isCop ? 0x1d4ed8 : SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)];
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.72, 0.32),
-      new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 })
-    );
-    torso.position.y = 1.08;
-    torso.castShadow = true;
-
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.34, 0.34),
-      new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.7 })
-    );
-    head.position.y = 1.65;
-
-    const legs = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.72, 0.28),
-      new THREE.MeshStandardMaterial({ color: isCop ? 0x0f172a : 0x334155, roughness: 0.8 })
-    );
-    legs.position.y = 0.36;
-
-    g.add(torso, head, legs);
-    if (isCop) {
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(0.38, 0.12, 0.4),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a })
-      );
-      cap.position.y = 1.86;
-      g.add(cap);
-    }
-
-    g.position.set(x, y, z);
-    this.scene.add(g);
-
+    const seed = ++this.idCounter;
+    const human = createHumanModel(seed, isCop ? 'police' : 'civilian');
+    human.root.position.set(x, y, z);
+    this.scene.add(human.root);
     return {
-      id: `ped-${++this.idCounter}`,
-      mesh: g,
-      pos: new THREE.Vector3(x, y, z),
-      target: null,
-      hp: isCop ? 80 : 45,
-      isCop,
-      panicTimer: 0,
-      shootTimer: 0.8 + Math.random() * 0.8,
-      speed: isCop ? 6.4 : 3.2,
-      alive: true,
+      id: `ped-${seed}`, human, pos: new THREE.Vector3(x, y, z), target: null,
+      hp: isCop ? 80 : 45, isCop, panicTimer: 0, shootTimer: 0.8 + Math.random() * 0.8,
+      speed: isCop ? 6.4 : 1.25 + (seed % 7) * 0.08, alive: true, preferLeft: seed % 2 === 0, greetCooldown: 0,
     };
+  }
+
+  findGreetingTarget(playerPos: THREE.Vector3): Pedestrian | undefined {
+    let nearest: Pedestrian | undefined;
+    let range = GREETING_RANGE;
+    for (const p of this.pedestrians) {
+      if (!p.alive || p.isCop || p.social || p.greetCooldown > 0 || p.panicTimer > 0 || Math.abs(p.pos.y - (playerPos.y - 0.9)) > 1.4) continue;
+      const distance = Math.hypot(p.pos.x - playerPos.x, p.pos.z - playerPos.z);
+      if (distance >= range) continue;
+      const origin = playerPos.clone().add(new THREE.Vector3(0, 0.52, 0));
+      const delta = p.pos.clone().add(new THREE.Vector3(0, 1.4, 0)).sub(origin);
+      if (this.physics.castStaticRay(origin, delta.clone().normalize(), Math.max(0.01, delta.length() - 0.16)) !== undefined) continue;
+      nearest = p;
+      range = distance;
+    }
+    return nearest;
+  }
+
+  greet(p: Pedestrian, pointAt?: { x: number; z: number }): void {
+    p.social = { remaining: 1.65, direction: pointAt ? new THREE.Vector3(pointAt.x - p.pos.x, 0, pointAt.z - p.pos.z) : undefined };
+    p.greetCooldown = 7;
   }
 
   addCrime(heat: number): void {
@@ -148,6 +146,7 @@ export class NpcManager {
     for (const p of this.pedestrians) {
       if (!p.alive || p.isCop) continue;
       if (p.pos.distanceTo(pos) < radius) {
+        p.social = undefined;
         p.panicTimer = 8;
         p.speed = 7.4;
       }
@@ -239,8 +238,9 @@ export class NpcManager {
       );
     }
 
-    // Sync parked/player-less vehicles
+    // Sync parked vehicles and adjust road trim detail by distance.
     for (const v of this.vehicles) {
+      if (!v.destroyed) v.setVisualDistance(v.getPosition().distanceTo(playerPos));
       if (v.driver === 'none') {
         v.syncMesh();
       }
@@ -250,7 +250,7 @@ export class NpcManager {
     for (let i = this.pedestrians.length - 1; i >= 0; i--) {
       const p = this.pedestrians[i];
       if (!p.alive) {
-        this.scene.remove(p.mesh);
+        p.human.dispose();
         this.pedestrians.splice(i, 1);
         continue;
       }
@@ -258,7 +258,11 @@ export class NpcManager {
       const dPlayer = p.pos.distanceTo(playerPos);
       if (p.isCop && dPlayer < 58) copNearby = true;
 
-      let moveDir = new THREE.Vector3();
+      p.greetCooldown = Math.max(0, p.greetCooldown - dt);
+      const beforeX = p.pos.x;
+      const beforeZ = p.pos.z;
+      const moveDir = new THREE.Vector3();
+      let gesture: HumanGesture | undefined;
       if (p.isCop && this.wantedStars > 0 && !playerInInterior) {
         moveDir.subVectors(playerPos, p.pos).setY(0);
         if (moveDir.length() > 12) {
@@ -276,13 +280,22 @@ export class NpcManager {
         p.panicTimer -= dt;
         moveDir.subVectors(p.pos, playerPos).setY(0).normalize();
         p.pos.addScaledVector(moveDir, p.speed * dt);
-        if (p.panicTimer <= 0) p.speed = 3.2;
+        if (p.panicTimer <= 0) p.speed = 1.5;
+      } else if (p.social) {
+        p.social.remaining -= dt;
+        gesture = p.social.direction ? 'point' : 'wave';
+        if (p.social.direction && p.social.remaining < 1.35) moveDir.copy(p.social.direction);
+        else moveDir.subVectors(playerPos, p.pos).setY(0);
+        if (p.social.remaining <= 0 || playerInInterior || dPlayer > 7) p.social = undefined;
       } else if (p.target) {
-        moveDir.set(p.target.x - p.pos.x, p.target.y - p.pos.y, p.target.z - p.pos.z);
+        const from = p.prevNodeId === undefined ? undefined : network.nodes[p.prevNodeId];
+        const waypoint = from ? network.getPedestrianWaypoint(from, p.target, p.preferLeft) : [p.target.x, p.target.y, p.target.z];
+        moveDir.set(waypoint[0] - p.pos.x, waypoint[1] - p.pos.y, waypoint[2] - p.pos.z);
         const dist = moveDir.length();
-        if (dist < Math.max(0.1, p.speed * dt)) {
-          p.pos.set(p.target.x, p.target.y, p.target.z);
+        if (dist < Math.max(0.05, p.speed * dt)) {
+          p.pos.set(waypoint[0], waypoint[1], waypoint[2]);
           const next = network.getNextNeighbor(p.target, p.prevNodeId, 'pedestrian');
+          if (next?.id === p.prevNodeId) p.preferLeft = !p.preferLeft;
           p.prevNodeId = p.target.id;
           p.target = next;
         } else {
@@ -291,10 +304,14 @@ export class NpcManager {
         }
       }
 
-      if (moveDir.lengthSq() > 0.001) {
-        p.mesh.rotation.y = Math.atan2(moveDir.x, moveDir.z);
+      if (moveDir.x * moveDir.x + moveDir.z * moveDir.z > 0.001) {
+        const root = p.human.root;
+        const heading = Math.atan2(moveDir.x, moveDir.z);
+        const delta = Math.atan2(Math.sin(heading - root.rotation.y), Math.cos(heading - root.rotation.y));
+        root.rotation.y += delta * Math.min(1, dt * 10);
       }
-      p.mesh.position.copy(p.pos);
+      p.human.root.position.copy(p.pos);
+      p.human.update(dt, Math.hypot(p.pos.x - beforeX, p.pos.z - beforeZ) / Math.max(dt, 1e-3), dPlayer, gesture);
 
       // Check vehicle ramming pedestrians!
       for (const v of this.vehicles) {
@@ -377,7 +394,7 @@ export class NpcManager {
 
   clear(): void {
     for (const p of this.pedestrians) {
-      this.scene.remove(p.mesh);
+      p.human.dispose();
     }
     for (const v of this.vehicles) {
       v.dispose();

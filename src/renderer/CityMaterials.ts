@@ -5,6 +5,7 @@ import {
   float,
   floor,
   fract,
+  materialColor,
   mix,
   normalWorld,
   positionWorld,
@@ -22,6 +23,8 @@ export class CityMaterials {
   readonly ground: THREE.MeshStandardNodeMaterial;
   readonly park: THREE.MeshStandardNodeMaterial;
   readonly road: THREE.MeshStandardNodeMaterial;
+  readonly paving: THREE.MeshStandardNodeMaterial;
+  readonly unpaved = new THREE.MeshStandardMaterial({ color: 0x827766, roughness: 0.98 });
   readonly roadLine: THREE.MeshStandardNodeMaterial;
   readonly roadStructure = new THREE.MeshStandardNodeMaterial({ color: 0x62656a, roughness: 0.94 });
   readonly water: THREE.MeshStandardNodeMaterial;
@@ -40,18 +43,9 @@ export class CityMaterials {
       metalness: 0.02,
     });
 
-    // Wet-reactive asphalt shader using TSL
-    this.road = new THREE.MeshStandardNodeMaterial();
-    const roadBase = color(0x232730);
-    const roadWet = color(0x131720);
-    this.road.colorNode = mix(roadBase, roadWet, this.wetnessUniform);
-    this.road.roughnessNode = mix(float(0.86), float(0.16), this.wetnessUniform);
-    this.road.metalnessNode = mix(float(0.05), float(0.45), this.wetnessUniform);
-
-    this.roadLine = new THREE.MeshStandardNodeMaterial({
-      color: 0xe6c86e,
-      roughness: 0.65,
-    });
+    this.road = this.makeStreetSurface('asphalt', 0x45454a, 0.49);
+    this.paving = this.makeStreetSurface('paving', 0xaca69d, 0.37);
+    this.roadLine = new THREE.MeshStandardNodeMaterial({ color: 0xe6dfcc, roughness: 0.83 });
 
     // Animated TSL water shader
     this.water = new THREE.MeshStandardNodeMaterial();
@@ -89,6 +83,33 @@ export class CityMaterials {
     this.building.roughnessNode = mix(float(0.78), float(0.2), isWindow);
     this.building.metalnessNode = mix(float(0.12), float(0.65), isWindow);
     this.building.emissiveNode = glassNight.mul(windowLit).mul(this.nightUniform).mul(float(1.55));
+  }
+
+  private makeStreetSurface(kind: 'asphalt' | 'paving', base: number, normalStrength: number): THREE.MeshStandardNodeMaterial {
+    const material = new THREE.MeshStandardNodeMaterial({ color: base });
+    const patches = sin(positionWorld.x.mul(0.066).add(positionWorld.z.mul(0.041)))
+      .mul(sin(positionWorld.z.mul(0.099))).mul(0.05).add(0.95);
+    material.colorNode = materialColor.mul(patches).mul(mix(float(1), float(0.58), this.wetnessUniform));
+    material.roughnessNode = mix(float(0.87), float(0.31), this.wetnessUniform);
+    material.normalScale.setScalar(normalStrength);
+    if (typeof document !== 'undefined') {
+      const loader = new THREE.TextureLoader();
+      const load = (channel: 'color' | 'normal') => {
+        loader.load(`textures/${kind}-${channel}.webp`, (map) => {
+          map.wrapS = map.wrapT = THREE.RepeatWrapping;
+          map.anisotropy = 4;
+          if (channel === 'color') {
+            map.colorSpace = THREE.SRGBColorSpace;
+            material.color.setHex(kind === 'asphalt' ? 0xd6d5d1 : 0xe2ddd2);
+            material.map = map;
+          } else material.normalMap = map;
+          material.needsUpdate = true;
+        });
+      };
+      load('color');
+      load('normal');
+    }
+    return material;
   }
 
   setEnvironment(timeMode: 'day' | 'sunset' | 'night', rain: boolean): void {

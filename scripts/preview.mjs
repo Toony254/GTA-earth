@@ -15,6 +15,7 @@ const MIME = {
   '.map': 'application/json; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
+  '.webp': 'image/webp',
 };
 
 const server = createServer((req, res) => {

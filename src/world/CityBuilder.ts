@@ -1,10 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { CityData, PoiData, PoiKind } from '../types';
+import type { CityData, PoiData, PoiKind, RoadData } from '../types';
 import { CityMaterials } from '../renderer/CityMaterials';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { BuildingVisuals } from './BuildingVisuals';
+import { FootwaySurface } from './FootwaySurface';
 import { buildRoadProfiles, inferRoadLevel } from './RoadElevation';
-import { addRoadStructures, addTerrainRoadStructures, groundWithRoadOpenings, RoadMesh, roadSections, ROAD_SURFACE_OFFSET } from './RoadSurfaces';
+import { addRoadStructures, addTerrainRoadStructures, groundWithRoadOpenings, RoadMesh, roadSections, ROAD_SURFACE_OFFSET, type RoadSection } from './RoadSurfaces';
+import { makeStreetDetails } from './StreetDetails';
 import { DistrictTerrain } from './Terrain';
 import type { Path64 } from 'clipper2-ts';
 
@@ -51,11 +54,12 @@ function normalizeForMerge(geo: THREE.BufferGeometry): THREE.BufferGeometry {
 
 export class CityBuilder {
   readonly root = new THREE.Group();
-  private readonly footwayMaterial = new THREE.MeshStandardMaterial({ color: 0x696962, roughness: 0.92 });
+  private readonly buildingVisuals: BuildingVisuals;
   portals: PortalVisual[] = [];
 
-  constructor(private scene: THREE.Scene, private materials: CityMaterials, private physics: PhysicsWorld) {
-    this.scene.add(this.root);
+  constructor(scene: THREE.Scene, private materials: CityMaterials, private physics: PhysicsWorld) {
+    this.buildingVisuals = new BuildingVisuals(materials.nightUniform, materials.wetnessUniform);
+    scene.add(this.root);
   }
 
   build(city: CityData, profiles?: ReturnType<typeof buildRoadProfiles>,
@@ -95,20 +99,31 @@ export class CityBuilder {
     }
 
     const roads = new RoadMesh();
-    const footways = new RoadMesh();
-    const lines = new RoadMesh();
+    const paving = new RoadMesh();
+    const unpaved = new RoadMesh();
     const gradedRoads = new RoadMesh();
     const structures = new RoadMesh();
+    const retaining = new RoadMesh();
     const openings: Path64[] = [];
-    const lampPositions: Array<{ x: number; y: number; z: number }> = [];
+    const sectionsByRoad = new Map<RoadData, RoadSection[]>();
 
     for (const road of city.roads) {
       const points = profiles.get(road);
       if (!points || points.length < 2) continue;
-      const footway = road.kind === 'footway';
+      sectionsByRoad.set(road, roadSections(points, road.width, ROAD_SURFACE_OFFSET));
+    }
+    const footways = new FootwaySurface(sectionsByRoad);
+    for (const [road, sections] of sectionsByRoad) {
       const level = inferRoadLevel(road);
-      const sections = roadSections(points, road.width, ROAD_SURFACE_OFFSET);
-      (footway ? footways : roads).surface(sections);
+      const surface = road.surface;
+      let batch = roads;
+      if (surface && /^(unpaved|gravel|fine_gravel|compacted|ground|dirt|earth|grass|sand|woodchips|mud)$/.test(surface)) {
+        batch = unpaved;
+      } else if ((!surface && road.kind === 'footway') || (surface && /^(paving_stones|sett|cobblestone|unhewn_cobblestone|concrete|bricks|concrete:plates|concrete:lanes|wood)$/.test(surface))) {
+        batch = paving;
+      }
+      if (road.kind === 'footway') footways.append(batch, sections, level);
+      else batch.surface(sections);
       for (let i = 1; i < sections.length; i++) {
         if (terrain || sections[i - 1][0][1] !== ROAD_SURFACE_OFFSET || sections[i][0][1] !== ROAD_SURFACE_OFFSET) {
           gradedRoads.surface([sections[i - 1], sections[i]]);
@@ -116,23 +131,8 @@ export class CityBuilder {
       }
       const bridge = Boolean(road.bridge || level > 0);
       const tunnel = Boolean(road.tunnel || level < 0);
-      if (terrain) addTerrainRoadStructures(sections, bridge, tunnel, terrain.height, structures, openings);
+      if (terrain) addTerrainRoadStructures(sections, bridge, tunnel, terrain.height, structures, openings, retaining);
       else addRoadStructures(sections, bridge, tunnel, structures, openings);
-
-      if (road.kind === 'motorway' || road.kind === 'primary' || road.kind === 'secondary') {
-        if (!road.oneway) lines.surface(roadSections(points, 0.24, ROAD_SURFACE_OFFSET + 0.015));
-        if (road.tunnel || level < 0) continue;
-        let distance = 0;
-        for (let i = 1; i < sections.length && lampPositions.length < 220; i++) {
-          const [x, y, z] = sections[i][1];
-          const prev = sections[i - 1][1];
-          distance += Math.hypot(x - prev[0], z - prev[2]);
-          if (distance >= 28 && y >= 0) {
-            distance = 0;
-            lampPositions.push({ x, y, z });
-          }
-        }
-      }
     }
 
     const addCollider = (geometry: THREE.BufferGeometry, gradedRoad = false): void => {
@@ -147,26 +147,30 @@ export class CityBuilder {
     if (terrain || openings.length) addCollider(groundGeometry);
     else this.physics.addGroundCollider(1800);
 
-    for (const [data, material] of [
-      [roads, this.materials.road], [footways, this.footwayMaterial],
-      [lines, this.materials.roadLine], [structures, this.materials.roadStructure],
+    for (const [data, material, name, tileMeters] of [
+      [roads, this.materials.road, 'Asphalt roads', 2],
+      [paving, this.materials.paving, 'Paved roads and paths', 3],
+      [unpaved, this.materials.unpaved, 'Unpaved paths', undefined],
+      [structures, this.materials.roadStructure, 'Bridge decks and tunnels', undefined],
+      [retaining, this.materials.roadStructure, 'Terrain retaining faces', undefined],
     ] as const) {
       if (!data.indices.length) continue;
-      const geometry = data.geometry();
+      const geometry = data.geometry(tileMeters);
       const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
       mesh.receiveShadow = true;
       mesh.castShadow = data === structures;
       this.root.add(mesh);
       if (data === structures) addCollider(geometry);
     }
+    this.root.add(makeStreetDetails(city, sectionsByRoad, terrain?.height, this.materials));
     if (gradedRoads.indices.length) {
       const geometry = gradedRoads.geometry();
       addCollider(geometry, true);
       geometry.dispose();
     }
 
-    // 4. Buildings (Merged 1 draw call + Rapier trimesh collider)
-    const buildingGeos: THREE.BufferGeometry[] = [];
+    this.buildingVisuals.begin(city.origin);
     const trimeshPositions: number[] = [];
     const trimeshIndices: number[] = [];
     let triVertOffset = 0;
@@ -195,55 +199,24 @@ export class CityBuilder {
         ext.rotateX(-Math.PI / 2);
         ext.translate(0, base, 0);
 
-        const nonIdx = normalizeForMerge(ext);
-        buildingGeos.push(nonIdx);
-
-        // Append to physics trimesh
-        const posAttr = nonIdx.getAttribute('position');
-        for (let i = 0; i < posAttr.count; i++) {
-          trimeshPositions.push(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
+        this.buildingVisuals.add(ext, b, base, roof, terrain?.height);
+        const collider = ext.index ? ext.toNonIndexed() : ext;
+        const positions = collider.getAttribute('position');
+        for (let i = 0; i < positions.count; i++) {
+          trimeshPositions.push(positions.getX(i), positions.getY(i), positions.getZ(i));
           trimeshIndices.push(triVertOffset + i);
         }
-        triVertOffset += posAttr.count;
+        triVertOffset += positions.count;
+        if (collider !== ext) collider.dispose();
+        ext.dispose();
       } catch {
-        // skip degenerate polygon
+        // Skip degenerate OSM polygons.
       }
     }
 
-    if (buildingGeos.length > 0) {
-      const mergedBuildings = mergeGeometries(buildingGeos, false);
-      if (mergedBuildings) {
-        const buildingMesh = new THREE.Mesh(mergedBuildings, this.materials.building);
-        buildingMesh.castShadow = true;
-        buildingMesh.receiveShadow = true;
-        this.root.add(buildingMesh);
-      }
-      if (trimeshPositions.length >= 9) {
-        this.physics.addStaticTrimesh(new Float32Array(trimeshPositions), new Uint32Array(trimeshIndices));
-      }
-    }
-
-    // 5. Instanced Street Lamps
-    if (lampPositions.length > 0) {
-      const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 5.2, 6);
-      const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a404d, metalness: 0.7, roughness: 0.4 });
-      const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPositions.length);
-
-      const bulbGeo = new THREE.SphereGeometry(0.28, 6, 6);
-      const bulbMat = CityMaterials.makeGlowNodeMaterial(0xffd78a, 2.2);
-      const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPositions.length);
-
-      const dummy = new THREE.Object3D();
-      lampPositions.forEach((p, idx) => {
-        dummy.position.set(p.x, p.y + 2.6, p.z);
-        dummy.updateMatrix();
-        poles.setMatrixAt(idx, dummy.matrix);
-
-        dummy.position.set(p.x, p.y + 5.25, p.z);
-        dummy.updateMatrix();
-        bulbs.setMatrixAt(idx, dummy.matrix);
-      });
-      this.root.add(poles, bulbs);
+    this.root.add(this.buildingVisuals.finish());
+    if (trimeshPositions.length >= 9) {
+      this.physics.addStaticTrimesh(new Float32Array(trimeshPositions), new Uint32Array(trimeshIndices));
     }
 
     // 6. Enterable Building Portals & Landmarks
@@ -254,6 +227,7 @@ export class CityBuilder {
       const ringGeo = new THREE.TorusGeometry(2.1, 0.16, 10, 28);
       ringGeo.rotateX(Math.PI / 2);
       const ring = new THREE.Mesh(ringGeo, mat);
+      ring.userData.disposeMaterial = true;
       const elevation = terrain?.height(poi.x, poi.z) ?? 0;
       ring.position.set(poi.x, elevation + 0.25, poi.z);
 
@@ -275,17 +249,25 @@ export class CityBuilder {
     }
   }
 
+  updateDetail(x: number, z: number): void {
+    this.buildingVisuals.updateDetail(x, z);
+  }
+
   clear(): void {
     this.physics.clearCityColliders();
+    this.buildingVisuals.clear();
     this.portals = [];
-    while (this.root.children.length > 0) {
-      const child = this.root.children[0];
-      this.root.remove(child);
+    const ownedMaterials = new Set<THREE.Material>();
+    for (const child of this.root.children) {
       child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-          obj.geometry?.dispose();
+        if (obj instanceof THREE.InstancedMesh) obj.dispose();
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (obj.userData.disposeMaterial && !Array.isArray(obj.material)) ownedMaterials.add(obj.material);
         }
       });
     }
+    this.root.clear();
+    for (const material of ownedMaterials) material.dispose();
   }
 }

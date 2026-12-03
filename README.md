@@ -50,12 +50,14 @@ Open <http://127.0.0.1:4173> to preview the build. Publish `dist/` on an HTTPS s
 | Mouse / arrow keys | Aim or orbit the camera. Click the canvas to capture the mouse. |
 | Left click / `1`–`4` | Fire or attack / select fists, pistol, SMG, or RPG. |
 | `F` / `E` | Enter or exit a vehicle / interact with a building or interior. |
+| `G` | Greet a nearby pedestrian. They can wave back or point toward a nearby landmark. |
 | `Tab` | Open the menu for maps, vehicles, weather, time, and language. |
 | `V` / `M` | Open the optional street-photo preview / toggle sound. |
 
 ## Coverage and attribution
 
 - The game loads one district at a time, about 580 m around the selected point. Available roads, buildings, and points of interest depend on the source and local coverage. Public providers have usage limits. Elevation coverage and quality vary by location.
-- Building appearance and interiors are procedural. Roads, bridge decks, and tunnels use estimates guided by OSM tags and available terrain. Dimensions and slopes are gameplay approximations.
+- Street details use available OSM tags for surfaces, lanes, sidewalks and crossings, with procedural details where tags are missing. Nearby buildings gain windows, trim and storefronts; pedestrians and vehicles use original animated models with distance-based detail. Façades, interiors, and untagged props are generated, not reconstructed from street photos. Road dimensions, bridge heights, and slopes remain gameplay estimates.
+- Asphalt and paving use four local 512 px WebP color and normal maps adapted from Poly Haven's [Asphalt Track](https://polyhaven.com/a/asphalt_track) and [Concrete Pavement](https://polyhaven.com/a/concrete_pavement), both [CC0](https://polyhaven.com/license).
 - Map data © OpenStreetMap contributors, available under the Open Database License (ODbL). Terrain uses Mapzen Terrain Tiles and regional source terms. The optional Mapillary photo preview requires a token and internet access. [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright) · [Terrain attribution and licensing](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) · [District asset guide](world-assets/README.md)
 - The software is licensed under MIT. [License](LICENSE)
