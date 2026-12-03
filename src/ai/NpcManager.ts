@@ -55,7 +55,7 @@ export class NpcManager {
       const next = network.getNextNeighbor(node);
       const yaw = next ? Math.atan2(next.x - node.x, next.z - node.z) : Math.random() * Math.PI * 2;
       const kind = i % 6 === 0 ? 'sports' : 'sedan';
-      const v = new Vehicle(`traf-${++this.idCounter}`, kind, node.x, 0.8, node.z, yaw, this.scene, this.physics);
+      const v = new Vehicle(`traf-${++this.idCounter}`, kind, node.x, node.y + 0.15, node.z, yaw, this.scene, this.physics);
       v.driver = 'npc';
       this.vehicles.push(v);
       this.traffic.push({ vehicle: v, target: next, prevNodeId: node.id, isPolice: false });
@@ -63,10 +63,10 @@ export class NpcManager {
 
     // Spawn 28 pedestrians
     for (let i = 0; i < 28; i++) {
-      const node = network.getRandomDrivableNode(playerPos.x, playerPos.z, 12, 300);
+      const node = network.getRandomPedestrianNode(playerPos.x, playerPos.z, 12, 300);
       if (!node) continue;
-      const ped = this.createPedestrian(node.x + (Math.random() - 0.5) * 4, node.z + (Math.random() - 0.5) * 4, false);
-      ped.target = network.getNextNeighbor(node);
+      const ped = this.createPedestrian(node.x, node.z, false, node.y);
+      ped.target = network.getNextNeighbor(node, undefined, 'pedestrian');
       ped.prevNodeId = node.id;
       this.pedestrians.push(ped);
     }
@@ -76,14 +76,14 @@ export class NpcManager {
     kind: Vehicle['kind'],
     x: number,
     z: number,
-    yaw = 0
+    yaw = 0, groundY = 0
   ): Vehicle {
-    const v = new Vehicle(`spawn-${++this.idCounter}`, kind, x, 1.2, z, yaw, this.scene, this.physics);
+    const v = new Vehicle(`spawn-${++this.idCounter}`, kind, x, groundY + 0.25, z, yaw, this.scene, this.physics);
     this.vehicles.push(v);
     return v;
   }
 
-  private createPedestrian(x: number, z: number, isCop: boolean): Pedestrian {
+  private createPedestrian(x: number, z: number, isCop: boolean, y = 0): Pedestrian {
     const g = new THREE.Group();
     const shirtColor = isCop ? 0x1d4ed8 : SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)];
     const torso = new THREE.Mesh(
@@ -115,13 +115,13 @@ export class NpcManager {
       g.add(cap);
     }
 
-    g.position.set(x, 0, z);
+    g.position.set(x, y, z);
     this.scene.add(g);
 
     return {
       id: `ped-${++this.idCounter}`,
       mesh: g,
-      pos: new THREE.Vector3(x, 0, z),
+      pos: new THREE.Vector3(x, y, z),
       target: null,
       hp: isCop ? 80 : 45,
       isCop,
@@ -159,7 +159,7 @@ export class NpcManager {
     if (agent) {
       this.traffic = this.traffic.filter((t) => t.vehicle !== v);
       const vp = v.getPosition();
-      const ejected = this.createPedestrian(vp.x + 2.2, vp.z, agent.isPolice);
+      const ejected = this.createPedestrian(vp.x + 2.2, vp.z, agent.isPolice, vp.y - 0.6);
       ejected.panicTimer = 10;
       ejected.speed = 7.5;
       this.pedestrians.push(ejected);
@@ -213,7 +213,7 @@ export class NpcManager {
       } else if (t.target) {
         targetX = t.target.x;
         targetZ = t.target.z;
-        if (Math.hypot(targetX - vPos.x, targetZ - vPos.z) < 8) {
+        if (Math.hypot(targetX - vPos.x, targetZ - vPos.z) < 8 && Math.abs(t.target.y - vPos.y) < 3) {
           const next = network.getNextNeighbor(t.target, t.prevNodeId);
           t.prevNodeId = t.target.id;
           t.target = next;
@@ -278,10 +278,11 @@ export class NpcManager {
         p.pos.addScaledVector(moveDir, p.speed * dt);
         if (p.panicTimer <= 0) p.speed = 3.2;
       } else if (p.target) {
-        moveDir.set(p.target.x - p.pos.x, 0, p.target.z - p.pos.z);
+        moveDir.set(p.target.x - p.pos.x, p.target.y - p.pos.y, p.target.z - p.pos.z);
         const dist = moveDir.length();
-        if (dist < 2.2) {
-          const next = network.getNextNeighbor(p.target, p.prevNodeId);
+        if (dist < Math.max(0.1, p.speed * dt)) {
+          p.pos.set(p.target.x, p.target.y, p.target.z);
+          const next = network.getNextNeighbor(p.target, p.prevNodeId, 'pedestrian');
           p.prevNodeId = p.target.id;
           p.target = next;
         } else {
@@ -326,14 +327,14 @@ export class NpcManager {
           } else if (this.wantedStars >= 4 && !this.traffic.some((t) => t.vehicle.kind === 'helicopter')) {
             kind = 'helicopter';
           }
-          const y = kind === 'helicopter' ? 24 : 1.0;
+          const y = spawnNode.y + (kind === 'helicopter' ? 24 : 0.15);
           const v = new Vehicle(`cop-${++this.idCounter}`, kind, spawnNode.x, y, spawnNode.z, 0, this.scene, this.physics);
           v.driver = 'police';
           this.vehicles.push(v);
           this.traffic.push({ vehicle: v, target: spawnNode, isPolice: true });
 
           // Also spawn an armed foot officer nearby
-          const cop = this.createPedestrian(spawnNode.x + 2, spawnNode.z + 2, true);
+          const cop = this.createPedestrian(spawnNode.x + 2, spawnNode.z + 2, true, spawnNode.y);
           this.pedestrians.push(cop);
         }
       }

@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createOsmApi } from './osm-api.mjs';
+
+const osmApi = createOsmApi();
 
 const distDir = resolve(process.cwd(), 'dist');
 const port = Number(process.env.PORT || 4173);
@@ -10,12 +13,20 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
 };
 
 const server = createServer((req, res) => {
+  if (osmApi.handle(req, res)) return;
   const urlPath = (req.url || '/').split('?')[0];
   let filePath = join(distDir, urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, ''));
+  const fromDist = relative(distDir, filePath);
+  if (isAbsolute(fromDist) || fromDist.split(/[\\/]/)[0] === '..') {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
   if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
     filePath = join(distDir, 'index.html');
   }

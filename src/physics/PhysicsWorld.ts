@@ -33,9 +33,11 @@ export class PhysicsWorld {
     return col;
   }
 
-  addStaticTrimesh(vertices: Float32Array, indices: Uint32Array): RAPIER.Collider {
-    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices);
-    desc.setFriction(0.6);
+  addStaticTrimesh(vertices: Float32Array, indices: Uint32Array, gradedRoad = false): RAPIER.Collider {
+    const flags = gradedRoad ? RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES : undefined;
+    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, flags);
+    // Ground vehicles model tire grip in their controller. Reduce chassis drag on slopes.
+    desc.setFriction(gradedRoad ? 0.15 : 0.6);
     const col = this.world.createCollider(desc);
     this.cityColliders.push(col);
     return col;
@@ -76,6 +78,11 @@ export class PhysicsWorld {
     if (this.world.bodies.contains(body.handle)) {
       this.world.removeRigidBody(body);
     }
+  }
+
+  castStaticRay(origin: RAPIER.Vector, direction: RAPIER.Vector, distance: number): number | undefined {
+    const ray = new RAPIER.Ray(origin, direction);
+    return this.world.castRay(ray, distance, false, RAPIER.QueryFilterFlags.ONLY_FIXED)?.timeOfImpact;
   }
 
   step(dt: number): void {

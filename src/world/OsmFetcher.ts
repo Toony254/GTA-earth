@@ -1,14 +1,7 @@
 import { GeoProjection } from './GeoProjection';
+import { fetchOnlineTerrain } from './OnlineTerrain';
+import { readTerrainGrid } from './Terrain';
 import type { AreaData, BuildingData, CityData, LatLon, PoiData, PoiKind, RoadData } from '../types';
-
-const OVERPASS_ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-
-const DB_NAME = 'gta-earth-city-cache';
-const STORE_NAME = 'cities';
 
 interface OverpassElement {
   type: 'node' | 'way' | 'relation';
@@ -17,48 +10,8 @@ interface OverpassElement {
   lon?: number;
   center?: { lat: number; lon: number };
   geometry?: Array<{ lat: number; lon: number }>;
+  nodes?: number[];
   tags?: Record<string, string>;
-}
-
-function openCacheDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE_NAME)) {
-        req.result.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function readCityCache(key: string): Promise<CityData | null> {
-  try {
-    const db = await openCacheDb();
-    return await new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(key);
-      req.onsuccess = () => resolve((req.result as CityData | undefined) ?? null);
-      req.onerror = () => resolve(null);
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function writeCityCache(key: string, data: CityData): Promise<void> {
-  try {
-    const db = await openCacheDb();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put({ ...data, source: 'cache' }, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // ignore storage quota failures
-  }
 }
 
 function classifyPoi(tags?: Record<string, string>): PoiKind | undefined {
@@ -94,6 +47,13 @@ function mapRoadKind(highway: string): RoadData['kind'] | null {
   if (['residential', 'unclassified', 'service', 'living_street'].includes(highway)) return 'residential';
   if (['pedestrian', 'footway', 'path', 'cycleway'].includes(highway)) return 'footway';
   return null;
+}
+
+function parseMeters(value?: string): number | undefined {
+  const m = value?.trim().match(/^(\d+(?:\.\d+)?)\s*(m|ft)?$/i);
+  if (!m) return undefined;
+  const meters = Number(m[1]) * (m[2]?.toLowerCase() === 'ft' ? 0.3048 : 1);
+  return Number.isFinite(meters) && meters > 0 ? meters : undefined;
 }
 
 function hashSeed(id: number): number {
@@ -132,7 +92,7 @@ function computePolygonMetrics(pts: Array<[number, number]>): {
   };
 }
 
-function parseOverpassJson(
+export function parseOverpassJson(
   cityName: string,
   origin: LatLon,
   radiusMeters: number,
@@ -154,12 +114,22 @@ function parseOverpassJson(
       if (tags.highway) {
         const kind = mapRoadKind(tags.highway);
         if (kind) {
+          const reversed = tags.oneway === '-1';
+          const width = parseMeters(tags.width);
+          const ids = el.nodes?.length === pts.length ? el.nodes : undefined;
+          const layer = Number(tags.layer);
           roads.push({
             id: `road-${el.id}`,
-            points: pts,
-            width: roadWidthFromKind(kind),
+            points: reversed ? [...pts].reverse() : pts,
+            nodeIds: reversed && ids ? [...ids].reverse() : ids,
+            width: width ?? roadWidthFromKind(kind),
+            widthSource: width !== undefined ? 'osm-width' : 'class-estimate',
             kind,
-            oneway: tags.oneway === 'yes',
+            oneway: reversed || ['yes', '1', 'true'].includes(tags.oneway) ||
+              (tags.oneway === undefined && (tags.junction === 'roundabout' || tags.highway === 'motorway')),
+            layer: tags.layer !== undefined && Number.isInteger(layer) ? layer : undefined,
+            bridge: Boolean(tags.bridge && tags.bridge !== 'no'),
+            tunnel: Boolean(tags.tunnel && tags.tunnel !== 'no'),
             name: tags.name,
           });
         }
@@ -170,16 +140,14 @@ function parseOverpassJson(
         const metrics = computePolygonMetrics(pts);
         const seed = hashSeed(el.id);
         let levels = Number(tags['building:levels']);
-        if (!Number.isFinite(levels) || levels <= 0) {
+        const hasLevels = Number.isFinite(levels) && levels > 0;
+        if (!hasLevels) {
           const distCenter = Math.hypot(metrics.center[0], metrics.center[1]);
           const centerFactor = Math.max(0.25, 1 - distCenter / (radiusMeters * 1.1));
           levels = Math.round(2 + seed * 10 * centerFactor + Math.min(8, metrics.area / 900));
         }
-        let height = Number(tags.height?.replace(/[^\d.]/g, ''));
-        if (!Number.isFinite(height) || height <= 0) {
-          height = levels * 3.5;
-        }
-        height = Math.max(4, Math.min(180, height));
+        const taggedHeight = parseMeters(tags.height);
+        const height = taggedHeight ?? levels * 3.5;
 
         const poiKind = classifyPoi(tags);
         buildings.push({
@@ -189,6 +157,7 @@ function parseOverpassJson(
           width: metrics.width,
           depth: metrics.depth,
           height,
+          heightSource: taggedHeight !== undefined ? 'osm-height' : hasLevels ? 'osm-levels-estimate' : 'procedural',
           levels,
           colorSeed: seed,
           name: tags.name,
@@ -319,10 +288,7 @@ export function generateProceduralCity(cityName: string, origin: LatLon, radiusM
     const kind: RoadData['kind'] = i === 0 ? 'motorway' : Math.abs(i) % 2 === 0 ? 'primary' : 'secondary';
     roads.push({
       id: `proc-road-h-${i}`,
-      points: [
-        [-halfSpan, coord],
-        [halfSpan, coord],
-      ],
+      points: Array.from({ length: gridRange * 2 + 1 }, (_, j): [number, number] => [(j - gridRange) * blockSize, coord]),
       width: roadWidthFromKind(kind),
       kind,
       oneway: false,
@@ -330,10 +296,7 @@ export function generateProceduralCity(cityName: string, origin: LatLon, radiusM
     });
     roads.push({
       id: `proc-road-v-${i}`,
-      points: [
-        [coord, -halfSpan],
-        [coord, halfSpan],
-      ],
+      points: Array.from({ length: gridRange * 2 + 1 }, (_, j): [number, number] => [coord, (j - gridRange) * blockSize]),
       width: roadWidthFromKind(kind),
       kind,
       oneway: false,
@@ -457,62 +420,71 @@ export function generateProceduralCity(cityName: string, origin: LatLon, radiusM
   };
 }
 
+const overpassServers = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+const onlineFeatureLimit = 15_000;
+
+async function fetchOnlineElements(origin: LatLon, radius: number, signal: AbortSignal): Promise<OverpassElement[]> {
+  const area = `(around:${radius},${origin.lat},${origin.lon})`;
+  const query = `[out:json][timeout:10];(
+    way[highway]${area};way[building]${area};way[natural=water]${area};
+    way[waterway=riverbank]${area};way[leisure=park]${area};way[landuse=grass]${area};
+    node[amenity~"^(bank|atm|police|hospital|clinic|fuel)$"]${area};node[shop]${area};
+    node[aeroway~"^(aerodrome|helipad)$"]${area};
+  );out geom ${onlineFeatureLimit + 1};`;
+  for (const server of overpassServers) {
+    const url = `${server}?${new URLSearchParams({ data: query })}`;
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+    const res = await fetch(url, { signal: requestSignal }).catch(() => undefined);
+    signal.throwIfAborted();
+    if (res?.status === 429) throw new Error('OSM provider is rate limited');
+    if (!res?.ok) continue;
+
+    const payload = await res.json().catch(() => undefined);
+    signal.throwIfAborted();
+    if (!Array.isArray(payload?.elements) || payload.remark) continue;
+    if (payload.elements.length > onlineFeatureLimit) throw new Error('Online OSM district exceeds the feature limit');
+    return payload.elements;
+  }
+  throw new Error('Online OSM lookup unavailable');
+}
+
 export async function fetchCityData(
   cityName: string,
   origin: LatLon,
   radiusMeters = 620,
-  onStatus?: (msg: string) => void
+  { signal = new AbortController().signal, source = 'online' }: { signal?: AbortSignal; source?: 'online' | 'local' } = {}
 ): Promise<CityData> {
-  const cacheKey = `${origin.lat.toFixed(3)}_${origin.lon.toFixed(3)}_${radiusMeters}`;
-  onStatus?.(`Checking local IndexedDB cache for ${cityName}...`);
-  const cached = await readCityCache(cacheKey);
-  if (cached && cached.roads.length > 0) {
-    onStatus?.(`Loaded ${cityName} from local cache (${cached.buildings.length} buildings)`);
-    return { ...cached, cityName };
+  if (!Number.isFinite(origin.lat) || !Number.isFinite(origin.lon) || Math.abs(origin.lat) >= 90 ||
+      Math.abs(origin.lon) > 180 || !Number.isFinite(radiusMeters) || radiusMeters < 50 || radiusMeters > 1500) {
+    throw new Error('Invalid district coordinates or radius');
+  }
+  let elements: OverpassElement[];
+  let terrain: unknown;
+  if (source === 'local') {
+    const params = new URLSearchParams({ lat: String(origin.lat), lon: String(origin.lon), radius: String(radiusMeters) });
+    const res = await fetch(`/api/osm/district?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) });
+    if (!res.ok) throw new Error('Local OSM lookup unavailable');
+    ({ elements, terrain } = await res.json());
+  } else {
+    elements = await fetchOnlineElements(origin, radiusMeters, signal);
   }
 
-  const query = `
-[out:json][timeout:18];
-(
-  way["highway"](around:${radiusMeters},${origin.lat},${origin.lon});
-  way["building"](around:${radiusMeters},${origin.lat},${origin.lon});
-  way["natural"="water"](around:${radiusMeters},${origin.lat},${origin.lon});
-  way["leisure"="park"](around:${radiusMeters},${origin.lat},${origin.lon});
-  node["amenity"~"bank|police|hospital|fuel"](around:${radiusMeters},${origin.lat},${origin.lon});
-  node["shop"](around:${radiusMeters},${origin.lat},${origin.lon});
-);
-out geom;
-`.trim();
-
-  for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
-    const endpoint = OVERPASS_ENDPOINTS[i];
+  const city = parseOverpassJson(cityName, origin, radiusMeters, elements);
+  if (city.roads.length === 0 && city.buildings.length === 0 && city.areas.length === 0 &&
+      !city.pois.some(poi => !poi.id.startsWith('synthetic-poi-'))) {
+    throw new Error('No supported OSM features at this location');
+  }
+  city.terrain = readTerrainGrid(terrain);
+  if (source === 'online') {
+    city.source = 'osm-online';
     try {
-      onStatus?.(`Streaming OpenStreetMap vectors (${i + 1}/${OVERPASS_ENDPOINTS.length})...`);
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 14000);
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      window.clearTimeout(timer);
-
-      if (!res.ok) continue;
-      const json = (await res.json()) as { elements?: OverpassElement[] };
-      if (!json.elements || json.elements.length === 0) continue;
-
-      const parsed = parseOverpassJson(cityName, origin, radiusMeters, json.elements);
-      if (parsed.roads.length > 0 || parsed.buildings.length > 0) {
-        await writeCityCache(cacheKey, parsed);
-        onStatus?.(`Built ${cityName}: ${parsed.buildings.length} real buildings, ${parsed.roads.length} roads`);
-        return parsed;
-      }
+      city.terrain = await fetchOnlineTerrain(origin, radiusMeters, AbortSignal.any([signal, AbortSignal.timeout(6500)]));
     } catch {
-      // try next mirror
+      signal.throwIfAborted();
     }
   }
-
-  onStatus?.(`OSM mirrors busy/offline — generating procedural ${cityName} district...`);
-  return generateProceduralCity(cityName, origin, radiusMeters);
+  return city;
 }

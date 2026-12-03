@@ -3,9 +3,14 @@ import { WebGPUContext } from './renderer/WebGPUContext';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { CityBuilder } from './world/CityBuilder';
 import { RoadNetwork } from './world/RoadNetwork';
+import { buildRoadProfiles } from './world/RoadElevation';
 import { fetchCityData } from './world/OsmFetcher';
+import { loadDemo, monacoPackUrl, readOfflineDistrict } from './world/OfflineDistrict';
+import { cityDisplayName, vehicleDisplayName } from './ui/i18n';
+import { gameText, poiDisplayName } from './gameText';
 import { CITY_PRESETS } from './world/Geocoder';
 import { GeoProjection } from './world/GeoProjection';
+import { DistrictTerrain } from './world/Terrain';
 import { StreetViewService } from './world/StreetViewService';
 import { PlayerController, Projectile, ExplosionVfx } from './player/PlayerController';
 import { NpcManager } from './ai/NpcManager';
@@ -27,7 +32,10 @@ export class Game {
   private hud: HudManager;
 
   private city: CityData | null = null;
+  private cityLoad?: AbortController;
+  private readonly mapSource = new URLSearchParams(location.search).get('map') === 'local' ? 'local' : 'online';
   private network: RoadNetwork | null = null;
+  private spawnPoint = { x: 0, y: 0, z: 0 };
   private projection = new GeoProjection({ lat: CITY_PRESETS[0].lat, lon: CITY_PRESETS[0].lon });
 
   private keys = new Set<string>();
@@ -43,6 +51,7 @@ export class Game {
       hudRoot,
       {
         onSelectCity: (name, origin) => void this.loadCity(name, origin),
+        onOfflineOptions: () => this.showOfflineOptions('options'),
         onSpawnVehicle: (kind) => this.spawnSpecialVehicle(kind),
         onSetEnvironment: (time: TimeOfDay, weather: WeatherKind) => this.gfx.setEnvironment(time, weather),
         onToggleMute: () => this.sound.toggleMute(),
@@ -53,8 +62,8 @@ export class Game {
     );
   }
 
-  async start(): Promise<void> {
-    this.hud.setLoading(true, 'Initializing WebGPU Renderer & Rapier3D WASM...');
+  async start(initialDistrict?: CityData): Promise<void> {
+    this.hud.setLoading(true, () => gameText('init'));
     const backend = await this.gfx.init();
     this.hud.setBackend(backend);
 
@@ -66,69 +75,150 @@ export class Game {
 
     this.bindInput();
 
-    const initial = CITY_PRESETS[0]; // Tokyo Shibuya
-    await this.loadCity(initial.name, { lat: initial.lat, lon: initial.lon });
+    const initial = CITY_PRESETS[0];
+    if (initialDistrict) {
+      this.applyCity(initialDistrict);
+    } else {
+      await this.loadCity(initial.name, { lat: initial.lat, lon: initial.lon });
+    }
 
     this.gfx.renderer.setAnimationLoop(this.loop);
   }
 
-  async loadCity(name: string, origin: LatLon): Promise<void> {
-    this.hud.setLoading(true, `Streaming real OpenStreetMap vectors for ${name}...`);
-    this.clearProjectiles();
-    if (this.interiors.isInside) {
-      this.interiors.clearRoom();
+  async loadCity(name: string, origin: LatLon, source: 'online' | 'local' = this.mapSource): Promise<void> {
+    this.cityLoad?.abort();
+    const { signal } = this.cityLoad = new AbortController();
+    this.hud.setMapFailure(null);
+    this.hud.setLoading(true, () => gameText('load', cityDisplayName(name)));
+    try {
+      const city = await fetchCityData(name, origin, 580, { signal, source });
+      if (signal.aborted) return;
+      if (!city.terrain && source === 'online') {
+        this.showOfflineOptions('dem', name, origin, city);
+      } else {
+        this.replaceCity(city);
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      console.warn('District load failed:', error);
+      this.showOfflineOptions(source === 'online' ? 'osm' : 'options', name, origin);
+      if (source === 'local') this.hud.setMapStatus(() => gameText('localUnavailable'));
     }
+  }
+
+  private showOfflineOptions(reason: 'osm' | 'dem' | 'options', name = this.city?.cityName ?? CITY_PRESETS[0].name,
+      origin = this.city?.origin ?? CITY_PRESETS[0], flatCity?: CityData): void {
+    this.keys.clear();
+    this.mouseDown = false;
+    this.hud.setLoading(false);
+    this.hud.setMapFailure({
+      reason,
+      onRetry: () => void this.loadCity(name, origin, 'online'),
+      onUseEmbedded: () => void this.openOfflineDistrict(loadDemo),
+      onDownload: () => {
+        const link = document.createElement('a');
+        link.href = monacoPackUrl;
+        link.download = 'monaco-portier.json';
+        link.click();
+      },
+      onUseDownloaded: file => void this.openOfflineDistrict(() => readOfflineDistrict(file)),
+      onUseLocal: () => void this.loadCity(name, origin, 'local'),
+      onContinue: flatCity ? () => this.replaceCity(flatCity)
+        : this.city ? () => this.hud.setMapFailure(null) : undefined,
+    });
+  }
+
+  private async openOfflineDistrict(load: () => Promise<CityData>): Promise<void> {
+    this.cityLoad?.abort();
+    const { signal } = this.cityLoad = new AbortController();
+    this.hud.setMapStatus(null);
+    try {
+      const city = await load();
+      if (!signal.aborted) this.replaceCity(city);
+    } catch {
+      if (!signal.aborted) this.hud.setMapStatus(() => gameText('invalidPack'));
+    }
+  }
+
+  private replaceCity(city: CityData): void {
+    this.hud.setMapFailure(null);
+    this.clearProjectiles();
+    if (this.interiors.isInside) this.interiors.clearRoom();
     this.player.exitVehicle();
     this.npcs.clear();
+    this.applyCity(city);
+  }
 
-    const cityData = await fetchCityData(name, origin, 580, (msg) => this.hud.setLoading(true, msg));
+  private applyCity(cityData: CityData): void {
     this.city = cityData;
     this.projection = new GeoProjection(cityData.origin);
-    this.network = new RoadNetwork(cityData.roads);
+    const terrain = cityData.terrain ? new DistrictTerrain(cityData.terrain, cityData.origin) : undefined;
+    const profiles = buildRoadProfiles(cityData.roads, terrain?.height);
+    this.network = new RoadNetwork(cityData.roads, profiles);
 
-    this.builder.build(cityData);
+    this.builder.build(cityData, profiles, terrain);
     this.hud.setCityHeader(cityData);
 
     // Place player on nearest drivable street near origin
-    const spawnPt = this.network.getNearestDrivablePoint(0, 0);
-    this.player.teleport(spawnPt.x, 2.5, spawnPt.z);
+    const spawnPt = this.network.getNearestDrivablePoint(0, 0, terrain?.height(0, 0) ?? 0);
+    this.spawnPoint = spawnPt;
+    this.player.teleport(spawnPt.x, spawnPt.y + 1.2, spawnPt.z);
 
-    // Spawn starter fleet around player so cars, tank & chopper/jet are immediately accessible!
-    this.npcs.populate(this.network, new THREE.Vector3(spawnPt.x, 0, spawnPt.z));
-    this.npcs.spawnVehicleNear('sports', spawnPt.x + 5.5, spawnPt.z + 3, 0);
-    this.npcs.spawnVehicleNear('tank', spawnPt.x - 10, spawnPt.z + 10, 0.5);
-    this.npcs.spawnVehicleNear('helicopter', spawnPt.x + 15, spawnPt.z - 14, 0);
+    this.npcs.populate(this.network, new THREE.Vector3(spawnPt.x, spawnPt.y, spawnPt.z));
+    const starterHeight = (x: number, z: number): number => {
+      const distance = this.physics.castStaticRay({ x, y: spawnPt.y + 3, z }, { x: 0, y: -1, z: 0 }, 8);
+      return distance === undefined ? terrain?.height(x, z) ?? spawnPt.y : spawnPt.y + 3 - distance;
+    };
+    const { x, z } = spawnPt;
+    this.npcs.spawnVehicleNear('sports', x + 5.5, z + 3, 0, starterHeight(x + 5.5, z + 3));
+    this.npcs.spawnVehicleNear('tank', x - 10, z + 10, 0.5, starterHeight(x - 10, z + 10));
+    this.npcs.spawnVehicleNear('helicopter', x + 15, z - 14, 0, starterHeight(x + 15, z - 14));
 
     this.hud.setLoading(false);
-    this.hud.showBanner(`WELCOME TO ${cityData.cityName.toUpperCase()}`, 3400);
+    this.hud.showBanner(() => gameText('welcome', cityDisplayName(cityData.cityName)), 3400);
   }
 
   private spawnSpecialVehicle(kind: VehicleKind): void {
+    if (!this.city) return;
     const p = this.player.getPosition();
     const fwdX = -Math.sin(this.player.cameraYaw);
     const fwdZ = -Math.cos(this.player.cameraYaw);
-    const v = this.npcs.spawnVehicleNear(kind, p.x + fwdX * 8, p.z + fwdZ * 8, this.player.cameraYaw);
-    this.hud.showBanner(`${v.label.toUpperCase()} DELIVERED`);
+    this.npcs.spawnVehicleNear(kind, p.x + fwdX * 8, p.z + fwdZ * 8, this.player.cameraYaw, p.y - 0.9);
+    this.hud.showBanner(() => gameText('delivered', vehicleDisplayName(kind)));
   }
 
   private async inspectStreetView(): Promise<void> {
+    if (!this.city) return;
     const pos = this.player.getPosition();
     const ll = this.projection.toLatLon(pos.x, pos.z);
-    const label = this.city?.cityName ?? 'Current Location';
-    const preview = await this.streetView.fetchNearestStreetView(ll.lat, ll.lon, label);
-    this.hud.showStreetView(preview);
+    const city = this.city;
+    const preview = await this.streetView.fetchNearestStreetView(ll.lat, ll.lon);
+    if (city !== this.city) return;
+    this.hud.showStreetView(() => ({
+      ...preview,
+      title: cityDisplayName(city.cityName),
+      subtitle: preview.id ? gameText('streetImage', preview.id) : gameText(
+        preview.needsToken ? 'streetToken' : 'streetMissing', ll.lat.toFixed(5), ll.lon.toFixed(5)),
+    }));
   }
 
   private bindInput(): void {
     window.addEventListener('keydown', (e) => {
       this.sound.unlock();
-      if (e.code === 'Tab') {
-        e.preventDefault();
-        this.hud.toggleModal();
+      if (this.hud.isMapFailureOpen) return;
+      if (this.hud.isModalOpen) {
+        if (e.code === 'Escape') this.hud.toggleModal(false);
         return;
       }
-
-      if (this.hud.isModalOpen) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest('select, input, textarea, [contenteditable]')) return;
+      if ((e.code === 'Tab' || e.code === 'Space') && target?.closest('button, a')) return;
+      if (e.code === 'Tab' && !e.shiftKey && !e.repeat) {
+        e.preventDefault();
+        this.hud.toggleModal(true);
+        return;
+      }
+      if (!this.city) return;
 
       this.keys.add(e.code);
 
@@ -138,7 +228,7 @@ export class Game {
       if (e.code === 'Digit4') this.player.weapon = 'rpg';
 
       if (e.code === 'KeyM') {
-        this.sound.toggleMute();
+        this.hud.setMuted(this.sound.toggleMute());
       }
       if (e.code === 'KeyV') {
         void this.inspectStreetView();
@@ -157,7 +247,7 @@ export class Game {
 
     this.gfx.canvas.addEventListener('mousedown', (e) => {
       this.sound.unlock();
-      if (this.hud.isModalOpen) return;
+      if (this.hud.isModalOpen || this.hud.isMapFailureOpen || !this.city) return;
       if (e.button === 0) {
         this.mouseDown = true;
         if (!document.pointerLockElement && document.activeElement === document.body) {
@@ -171,7 +261,7 @@ export class Game {
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (this.hud.isModalOpen) return;
+      if (this.hud.isModalOpen || this.hud.isMapFailureOpen || !this.city) return;
       const locked = document.pointerLockElement === this.gfx.canvas;
       if (locked || e.buttons === 2 || e.buttons === 1) {
         this.player.cameraYaw -= e.movementX * 0.0028;
@@ -210,7 +300,7 @@ export class Game {
         this.npcs.carjackVehicle(nearest);
       }
       this.player.enterVehicle(nearest);
-      this.hud.showBanner(nearest.label.toUpperCase(), 1600);
+      this.hud.showBanner(() => vehicleDisplayName(nearest.kind), 1600);
     }
   }
 
@@ -229,7 +319,9 @@ export class Game {
           }
           this.npcs.addCrime(res.wantedGain * 85);
           this.sound.playCash();
-          this.hud.showBanner(res.label, 3000);
+          const kind = this.interiors.activePoi?.kind;
+          const message = kind === 'bank' ? 'bankReward' : kind === 'police' ? 'policeReward' : 'shopReward';
+          this.hud.showBanner(() => gameText(message, `$${res.reward.toLocaleString('en-US')}`), 3000);
         }
         return;
       }
@@ -254,7 +346,7 @@ export class Game {
       this.player.armor = 100;
       this.npcs.clearWanted();
       this.sound.playCash();
-      this.hud.showBanner('PAY & SPRAY · REPAIRED & WANTED CLEARED', 2600);
+      this.hud.showBanner(() => gameText('repaired'), 2600);
       return;
     }
 
@@ -265,7 +357,7 @@ export class Game {
       const entryPos = this.interiors.enter(nearestPoi, pos.clone().add(new THREE.Vector3(0, 1.2, 4.5)));
       this.player.teleport(entryPos.x, entryPos.y, entryPos.z);
       this.sound.playPortal();
-      this.hud.showBanner(`ENTERED ${nearestPoi.name.toUpperCase()}`, 2200);
+      this.hud.showBanner(() => gameText('entered', poiDisplayName(nearestPoi)), 2200);
     }
   }
 
@@ -288,6 +380,16 @@ export class Game {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    if (!this.city) {
+      this.gfx.render();
+      return;
+    }
+
+    if (this.hud.isModalOpen || this.hud.isMapFailureOpen) {
+      this.keys.clear();
+      this.mouseDown = false;
+    }
+
     if (this.player.wasted) {
       this.hud.setWasted(true);
       this.wastedTimer += dt;
@@ -296,7 +398,8 @@ export class Game {
         this.hud.setWasted(false);
         this.npcs.clearWanted();
         if (this.interiors.isInside) this.interiors.clearRoom();
-        this.player.respawn();
+        const { x, y, z } = this.spawnPoint;
+        this.player.respawn(x, y + 1.2, z);
       }
       this.gfx.render();
       return;
@@ -456,11 +559,11 @@ export class Game {
   private updatePrompt(playerPos: THREE.Vector3): void {
     if (this.interiors.isInside) {
       if (playerPos.distanceTo(this.interiors.vaultPos) < 4.2 && !this.interiors.robbedDone) {
-        this.hud.setPrompt('Press [E] to Rob Vault / Cash Register');
+        this.hud.setPrompt(() => gameText('rob'));
         return;
       }
       if (playerPos.distanceTo(this.interiors.exitPos) < 4.2) {
-        this.hud.setPrompt('Press [E] to Exit to Street');
+        this.hud.setPrompt(() => gameText('exit'));
         return;
       }
       this.hud.setPrompt(null);
@@ -470,8 +573,8 @@ export class Game {
     if (!this.player.currentVehicle) {
       for (const v of this.npcs.vehicles) {
         if (!v.destroyed && v.getPosition().distanceTo(playerPos) < 4.8) {
-          const action = v.driver === 'npc' || v.driver === 'police' ? 'Carjack' : 'Enter';
-          this.hud.setPrompt(`Press [F] to ${action} ${v.label}`);
+          const action = v.driver === 'npc' || v.driver === 'police' ? 'takeVehicle' : 'enterVehicle';
+          this.hud.setPrompt(() => gameText(action, vehicleDisplayName(v.kind)));
           return;
         }
       }
@@ -480,9 +583,11 @@ export class Game {
     const poi = this.findNearestPoi(playerPos, 5.5);
     if (poi) {
       if (poi.kind === 'garage') {
-        this.hud.setPrompt(`Press [E] for ${poi.name} (Repair & Clear Wanted)`);
+        this.hud.setPrompt(() => gameText('garage', poiDisplayName(poi)));
       } else if (poi.enterable) {
-        this.hud.setPrompt(`Press [E] to Enter ${poi.name}`);
+        this.hud.setPrompt(() => gameText('poi', poiDisplayName(poi)));
+      } else {
+        this.hud.setPrompt(null);
       }
       return;
     }

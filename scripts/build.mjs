@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import esbuild from 'esbuild';
 
@@ -40,5 +40,6 @@ const prodHtml = srcHtml
     '<script type="module" src="./assets/main.js"></script>'
   );
 
+cpSync(resolve(root, 'public'), distDir, { recursive: true });
 writeFileSync(resolve(distDir, 'index.html'), prodHtml, 'utf8');
 console.log('Build succeeded -> dist/index.html, dist/assets/main.js, dist/assets/main.css');

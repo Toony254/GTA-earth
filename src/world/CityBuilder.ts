@@ -3,6 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityData, PoiData, PoiKind } from '../types';
 import { CityMaterials } from '../renderer/CityMaterials';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
+import { buildRoadProfiles, inferRoadLevel } from './RoadElevation';
+import { addRoadStructures, addTerrainRoadStructures, groundWithRoadOpenings, RoadMesh, roadSections, ROAD_SURFACE_OFFSET } from './RoadSurfaces';
+import { DistrictTerrain } from './Terrain';
+import type { Path64 } from 'clipper2-ts';
 
 export interface PortalVisual {
   poi: PoiData;
@@ -18,43 +22,6 @@ const POI_COLORS: Record<PoiKind, number> = {
   hospital: 0x38e54d,
   aeroway: 0xa855f7,
 };
-
-function makeRibbonGeometry(points: Array<[number, number]>, width: number, yOffset: number): THREE.BufferGeometry | null {
-  if (points.length < 2) return null;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const half = width * 0.5;
-  let vertOffset = 0;
-
-  for (let i = 0; i < points.length - 1; i++) {
-    const [x1, z1] = points[i];
-    const [x2, z2] = points[i + 1];
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.2) continue;
-    const nx = (-dz / len) * half;
-    const nz = (dx / len) * half;
-
-    positions.push(
-      x1 - nx, yOffset, z1 - nz,
-      x1 + nx, yOffset, z1 + nz,
-      x2 + nx, yOffset, z2 + nz,
-      x2 - nx, yOffset, z2 - nz
-    );
-    for (let k = 0; k < 4; k++) normals.push(0, 1, 0);
-    indices.push(vertOffset, vertOffset + 1, vertOffset + 2, vertOffset, vertOffset + 2, vertOffset + 3);
-    vertOffset += 4;
-  }
-
-  if (positions.length === 0) return null;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setIndex(indices);
-  return geo;
-}
 
 function makeFlatPolygon(pts: Array<[number, number]>, yOffset: number): THREE.BufferGeometry | null {
   if (pts.length < 3) return null;
@@ -84,27 +51,27 @@ function normalizeForMerge(geo: THREE.BufferGeometry): THREE.BufferGeometry {
 
 export class CityBuilder {
   readonly root = new THREE.Group();
+  private readonly footwayMaterial = new THREE.MeshStandardMaterial({ color: 0x696962, roughness: 0.92 });
   portals: PortalVisual[] = [];
 
   constructor(private scene: THREE.Scene, private materials: CityMaterials, private physics: PhysicsWorld) {
     this.scene.add(this.root);
   }
 
-  build(city: CityData): void {
+  build(city: CityData, profiles?: ReturnType<typeof buildRoadProfiles>,
+    terrain = city.terrain ? new DistrictTerrain(city.terrain, city.origin) : undefined): void {
     this.clear();
-    this.physics.addGroundCollider(1800);
-
-    // 1. Ground Base
-    const groundGeo = new THREE.PlaneGeometry(3200, 3200);
-    groundGeo.rotateX(-Math.PI / 2);
-    const groundMesh = new THREE.Mesh(groundGeo, this.materials.ground);
-    groundMesh.receiveShadow = true;
-    this.root.add(groundMesh);
+    profiles ??= buildRoadProfiles(city.roads, terrain?.height);
 
     // 2. Water & Parks
     const waterGeos: THREE.BufferGeometry[] = [];
     const parkGeos: THREE.BufferGeometry[] = [];
+    const parks: Array<Array<[number, number]>> = [];
     for (const area of city.areas) {
+      if (terrain && area.kind !== 'water') {
+        if (area.polygon.length >= 3) parks.push(area.polygon);
+        continue;
+      }
       const geo = makeFlatPolygon(area.polygon, area.kind === 'water' ? 0.03 : 0.04);
       if (!geo) continue;
       if (area.kind === 'water') waterGeos.push(normalizeForMerge(geo));
@@ -127,42 +94,75 @@ export class CityBuilder {
       }
     }
 
-    // 3. Roads & Centerlines
-    const roadGeos: THREE.BufferGeometry[] = [];
-    const lineGeos: THREE.BufferGeometry[] = [];
-    const lampPositions: Array<{ x: number; z: number }> = [];
+    const roads = new RoadMesh();
+    const footways = new RoadMesh();
+    const lines = new RoadMesh();
+    const gradedRoads = new RoadMesh();
+    const structures = new RoadMesh();
+    const openings: Path64[] = [];
+    const lampPositions: Array<{ x: number; y: number; z: number }> = [];
 
     for (const road of city.roads) {
-      const rGeo = makeRibbonGeometry(road.points, road.width, road.kind === 'footway' ? 0.05 : 0.07);
-      if (rGeo) roadGeos.push(normalizeForMerge(rGeo));
+      const points = profiles.get(road);
+      if (!points || points.length < 2) continue;
+      const footway = road.kind === 'footway';
+      const level = inferRoadLevel(road);
+      const sections = roadSections(points, road.width, ROAD_SURFACE_OFFSET);
+      (footway ? footways : roads).surface(sections);
+      for (let i = 1; i < sections.length; i++) {
+        if (terrain || sections[i - 1][0][1] !== ROAD_SURFACE_OFFSET || sections[i][0][1] !== ROAD_SURFACE_OFFSET) {
+          gradedRoads.surface([sections[i - 1], sections[i]]);
+        }
+      }
+      const bridge = Boolean(road.bridge || level > 0);
+      const tunnel = Boolean(road.tunnel || level < 0);
+      if (terrain) addTerrainRoadStructures(sections, bridge, tunnel, terrain.height, structures, openings);
+      else addRoadStructures(sections, bridge, tunnel, structures, openings);
 
       if (road.kind === 'motorway' || road.kind === 'primary' || road.kind === 'secondary') {
-        const lGeo = makeRibbonGeometry(road.points, 0.24, 0.085);
-        if (lGeo) lineGeos.push(normalizeForMerge(lGeo));
-
-        for (let i = 0; i < road.points.length; i += 2) {
-          if (lampPositions.length < 220) {
-            const [lx, lz] = road.points[i];
-            lampPositions.push({ x: lx + road.width * 0.55, z: lz });
+        if (!road.oneway) lines.surface(roadSections(points, 0.24, ROAD_SURFACE_OFFSET + 0.015));
+        if (road.tunnel || level < 0) continue;
+        let distance = 0;
+        for (let i = 1; i < sections.length && lampPositions.length < 220; i++) {
+          const [x, y, z] = sections[i][1];
+          const prev = sections[i - 1][1];
+          distance += Math.hypot(x - prev[0], z - prev[2]);
+          if (distance >= 28 && y >= 0) {
+            distance = 0;
+            lampPositions.push({ x, y, z });
           }
         }
       }
     }
 
-    if (roadGeos.length > 0) {
-      const mergedRoads = mergeGeometries(roadGeos, false);
-      if (mergedRoads) {
-        const roadMesh = new THREE.Mesh(mergedRoads, this.materials.road);
-        roadMesh.receiveShadow = true;
-        this.root.add(roadMesh);
-      }
+    const addCollider = (geometry: THREE.BufferGeometry, gradedRoad = false): void => {
+      const vertices = geometry.getAttribute('position').array;
+      const indices = geometry.getIndex()!.array;
+      this.physics.addStaticTrimesh(new Float32Array(vertices), new Uint32Array(indices), gradedRoad);
+    };
+    const groundGeometry = terrain ? terrain.geometry(city.radiusMeters, openings, parks) : groundWithRoadOpenings(1800, openings);
+    const ground = new THREE.Mesh(groundGeometry, terrain && parks.length ? [this.materials.ground, this.materials.park] : this.materials.ground);
+    ground.receiveShadow = true;
+    this.root.add(ground);
+    if (terrain || openings.length) addCollider(groundGeometry);
+    else this.physics.addGroundCollider(1800);
+
+    for (const [data, material] of [
+      [roads, this.materials.road], [footways, this.footwayMaterial],
+      [lines, this.materials.roadLine], [structures, this.materials.roadStructure],
+    ] as const) {
+      if (!data.indices.length) continue;
+      const geometry = data.geometry();
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.receiveShadow = true;
+      mesh.castShadow = data === structures;
+      this.root.add(mesh);
+      if (data === structures) addCollider(geometry);
     }
-    if (lineGeos.length > 0) {
-      const mergedLines = mergeGeometries(lineGeos, false);
-      if (mergedLines) {
-        const lineMesh = new THREE.Mesh(mergedLines, this.materials.roadLine);
-        this.root.add(lineMesh);
-      }
+    if (gradedRoads.indices.length) {
+      const geometry = gradedRoads.geometry();
+      addCollider(geometry, true);
+      geometry.dispose();
     }
 
     // 4. Buildings (Merged 1 draw call + Rapier trimesh collider)
@@ -184,12 +184,16 @@ export class CityBuilder {
       shape.closePath();
 
       try {
+        const samples = terrain ? b.polygon.map(([x, z]) => terrain.height(x, z)) : [0];
+        const base = Math.min(...samples) - (terrain ? 0.25 : 0);
+        const roof = Math.max(...samples) + b.height;
         const ext = new THREE.ExtrudeGeometry(shape, {
-          depth: b.height,
+          depth: roof - base,
           bevelEnabled: false,
           steps: 1,
         });
         ext.rotateX(-Math.PI / 2);
+        ext.translate(0, base, 0);
 
         const nonIdx = normalizeForMerge(ext);
         buildingGeos.push(nonIdx);
@@ -231,11 +235,11 @@ export class CityBuilder {
 
       const dummy = new THREE.Object3D();
       lampPositions.forEach((p, idx) => {
-        dummy.position.set(p.x, 2.6, p.z);
+        dummy.position.set(p.x, p.y + 2.6, p.z);
         dummy.updateMatrix();
         poles.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(p.x, 5.25, p.z);
+        dummy.position.set(p.x, p.y + 5.25, p.z);
         dummy.updateMatrix();
         bulbs.setMatrixAt(idx, dummy.matrix);
       });
@@ -250,11 +254,12 @@ export class CityBuilder {
       const ringGeo = new THREE.TorusGeometry(2.1, 0.16, 10, 28);
       ringGeo.rotateX(Math.PI / 2);
       const ring = new THREE.Mesh(ringGeo, mat);
-      ring.position.set(poi.x, 0.25, poi.z);
+      const elevation = terrain?.height(poi.x, poi.z) ?? 0;
+      ring.position.set(poi.x, elevation + 0.25, poi.z);
 
       const beaconGeo = new THREE.OctahedronGeometry(0.95, 0);
       const beacon = new THREE.Mesh(beaconGeo, mat);
-      beacon.position.set(poi.x, 3.8, poi.z);
+      beacon.position.set(poi.x, elevation + 3.8, poi.z);
 
       this.root.add(ring, beacon);
       this.portals.push({ poi, ring, beacon });
@@ -264,7 +269,7 @@ export class CityBuilder {
   animatePortals(elapsed: number): void {
     for (const p of this.portals) {
       p.beacon.rotation.y = elapsed * 1.8;
-      p.beacon.position.y = 3.5 + Math.sin(elapsed * 2.6) * 0.45;
+      p.beacon.position.y = p.ring.position.y + 3.25 + Math.sin(elapsed * 2.6) * 0.45;
       const s = 1 + Math.sin(elapsed * 3.2) * 0.08;
       p.ring.scale.set(s, s, s);
     }

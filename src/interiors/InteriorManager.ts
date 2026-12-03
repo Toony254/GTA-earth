@@ -110,19 +110,19 @@ export class InteriorManager {
     return new THREE.Vector3(0, INTERIOR_Y + 1.4, d / 2 - 3.6);
   }
 
-  tryRobObjective(): { reward: number; wantedGain: number; label: string } | null {
+  tryRobObjective(): { reward: number; wantedGain: number } | null {
     if (!this.activePoi || this.robbedDone) return null;
     this.robbedDone = true;
     if (this.vaultMesh) {
       this.vaultMesh.scale.set(0.7, 0.7, 0.7);
     }
     if (this.activePoi.kind === 'bank') {
-      return { reward: 4500, wantedGain: 3, label: 'BANK VAULT ROBBED! +$4,500' };
+      return { reward: 4500, wantedGain: 3 };
     }
     if (this.activePoi.kind === 'police') {
-      return { reward: 1800, wantedGain: 3, label: 'ARMORY RAIDED! +$1,800 +AMMO' };
+      return { reward: 1800, wantedGain: 3 };
     }
-    return { reward: 950, wantedGain: 2, label: 'REGISTER EMPTIED! +$950' };
+    return { reward: 950, wantedGain: 2 };
   }
 
   exit(): THREE.Vector3 {

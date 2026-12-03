@@ -1,50 +1,61 @@
 # GTA: EARTH
 
-An open-source, browser-based **any-city GTA sandbox** powered by **Three.js WebGPU (`WebGPURenderer` & TSL)**, **Rapier3D WASM physics**, and **OpenStreetMap** real-world urban vector data.
+[简体中文](README.zh-CN.md)
 
-## Features
+GTA: EARTH is an open-source browser sandbox that turns OpenStreetMap districts into playable 3D streets. Drive or fly around real locations, explore procedural building interiors, and evade escalating police pursuits. The game uses Three.js WebGPU and TSL for rendering, with a WebGL2 fallback, and Rapier3D WASM for physics.
 
-- **Play in Any Real City on Earth**: Search any city, neighborhood, or `lat, lon` coordinate via OpenStreetMap Nominatim + Overpass API, with local **IndexedDB** caching and automatic procedural city fallback when offline.
-- **Next-Gen WebGPU + TSL Rendering**: `WebGPURenderer` with automatic `WebGL2` fallback, TSL procedural architectural facades (dynamic dusk/night interior windows), wet-reactive rain asphalt reflections, and animated water.
-- **Multi-Vehicle Sandbox (`F` to enter / carjack)**:
-  - **Sports Cars & Sedans**: Arcade-sim physics with `Space` handbrake drifting.
-  - **Police Cruisers**: Flashing red/blue lightbars and pursuit AI.
-  - **Battle Tank**: Independent mouse-aimed rotating turret, elevating cannon, and explosive shells.
-  - **Strike Jet & Attack Helicopter**: Aerodynamic flight, vertical takeoff, and aerial cannons.
-- **Enterable POI Buildings (`E` to enter / rob)**: Real OSM Banks, Shops, Police Stations, and Garages spawn glowing portals leading to procedural 3D interiors sized to each building's footprint—rob vaults/registers or raid armories, or visit **Pay & Spray** garages to repair and clear your Wanted Level.
-- **Living City AI & 1–5 Star Wanted System**: Road-network AI traffic, reactive pedestrians, carjacking, 4 weapons (`1` Fist, `2` Pistol, `3` SMG, `4` RPG-7), and escalating Police Cruisers → Armed Officers → Helicopter → Military Tank pursuits.
-- **Street View Integration (`V`)**: Optional Mapillary token support to preview real street-level photography at your current GPS coordinates.
+## Quick start
 
-## Quick Start
+With Node.js 22.13 or later and npm installed, run these commands from the repository root.
 
-```bash
-npm install
+```sh
+npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` in a WebGPU-capable browser (Chrome/Edge 113+ or WebGL2 fallback).
+Open <http://127.0.0.1:5173> in a desktop browser with WebGPU or WebGL2 support. English is the default. Choose **简体中文** in the **Tab** menu to switch languages. The browser remembers your choice.
 
-### Production Build
+## Online maps
 
-```bash
+The game starts at **Monaco · Portier**, requests real map geometry from public Overpass servers, and attempts to load digital elevation data (DEM) from Mapzen Terrain Tiles. Press **Tab** to choose a city preset or enter `lat, lon`, for example `47.3769, 8.5417` for Zürich. Place-name search uses an optional local SQLite index. [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) · [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+
+If the map fails to load or has no usable coverage, the game offers **Retry Online** and the offline options below. If the map loads but elevation is unavailable, the prompt also offers **Continue Without Elevation Data** to use the real map on flat ground with estimated bridge and tunnel levels.
+
+## Offline maps
+
+Press **Tab** and open **Offline Maps**. These modes need the game files to be available from a local server or a reachable host.
+
+| Option | What you need |
+| --- | --- |
+| **Play Fictional Demo** | A bundled, generated district with no external map requests. Append `?district=offline` to the game URL to start here directly. |
+| **Use Local SQLite Map** | Run the game on a host with an imported OSM index covering your chosen location. Append `?map=local` to try the local index at startup. See [local SQLite setup](docs/hosting.md#serve-a-local-sqlite-index). |
+| **Download Monaco District** → **Import Downloaded District** | Save the Monaco JSON while you can reach the game host, then choose the saved file. It contains real OpenStreetMap geometry and elevation for Portier and can be imported without contacting remote map providers. See the [district asset guide](world-assets/README.md#monaco--portier). |
+
+## Hosting
+
+```sh
 npm run build
 npm run preview
 ```
 
+Open <http://127.0.0.1:4173> to preview the build. Publish `dist/` on an HTTPS static host for online maps, the bundled demo, and Monaco JSON download and import. Local SQLite and place-name search require the Node server and an imported index. See the [hosting guide](docs/hosting.md) for GitHub Pages and local setup.
+
 ## Controls
 
-- `WASD` — Walk / Sprint (`Shift`) / Drive / Fly
-- `Space` — Jump / Handbrake Drift / Ascend (Plane & Heli)
-- `Shift` / `Ctrl` — Descend (Plane & Heli)
-- `Mouse` / `Arrow Keys` — Aim & Orbit Camera (Click canvas for Pointer Lock)
-- `Left Click` — Shoot / Fire Tank Cannon / Fire Jet Cannons
-- `1–4` — Switch Weapons (`Fist`, `Pistol`, `SMG`, `RPG-7`)
-- `F` — Enter / Exit / Carjack Nearest Vehicle
-- `E` — Enter / Exit Building / Rob Vault / Use Pay & Spray Garage
-- `Tab` — Open City Teleport, Vehicle Drop & Weather/Time Menu
-- `V` — Inspect Street View at current GPS coordinates
-- `M` — Toggle Synthesized Audio
+| Key | Action |
+| --- | --- |
+| `WASD` | Walk, drive, or fly. Hold `Shift` to sprint on foot. |
+| `Space` | Jump, use the handbrake, or ascend in an aircraft. |
+| `Left Shift` / `Left Ctrl` | Descend in an aircraft. |
+| Mouse / arrow keys | Aim or orbit the camera. Click the canvas to capture the mouse. |
+| Left click / `1`–`4` | Fire or attack / select fists, pistol, SMG, or RPG. |
+| `F` / `E` | Enter or exit a vehicle / interact with a building or interior. |
+| `Tab` | Open the menu for maps, vehicles, weather, time, and language. |
+| `V` / `M` | Open the optional street-photo preview / toggle sound. |
 
-## Attribution
+## Coverage and attribution
 
-Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL).
+- The game loads one district at a time, about 580 m around the selected point. Available roads, buildings, and points of interest depend on the source and local coverage. Public providers have usage limits. Elevation coverage and quality vary by location.
+- Building appearance and interiors are procedural. Roads, bridge decks, and tunnels use estimates guided by OSM tags and available terrain. Dimensions and slopes are gameplay approximations.
+- Map data © OpenStreetMap contributors, available under the Open Database License (ODbL). Terrain uses Mapzen Terrain Tiles and regional source terms. The optional Mapillary photo preview requires a token and internet access. [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright) · [Terrain attribution and licensing](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) · [District asset guide](world-assets/README.md)
+- The software is licensed under MIT. [License](LICENSE)

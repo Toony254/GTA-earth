@@ -2,6 +2,10 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import esbuild from 'esbuild';
+import { createOsmApi } from './osm-api.mjs';
+
+const osmApi = createOsmApi();
+const assets = new Set(['/.dev-cache/main.js', '/.dev-cache/main.css']);
 
 const root = process.cwd();
 const port = Number(process.env.PORT || 5173);
@@ -35,6 +39,7 @@ const devHtml = readFileSync(resolve(root, 'index.html'), 'utf8')
   .replace('<script type="module" src="/src/main.ts"></script>', '<script type="module" src="/.dev-cache/main.js"></script>');
 
 const server = createServer((req, res) => {
+  if (osmApi.handle(req, res)) return;
   const urlPath = (req.url || '/').split('?')[0];
   if (urlPath === '/' || urlPath === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -42,8 +47,14 @@ const server = createServer((req, res) => {
     return;
   }
 
-  const filePath = join(root, urlPath.replace(/^\/+/, ''));
-  if (!filePath.startsWith(root) || !existsSync(filePath)) {
+  const isOfflinePack = urlPath === '/offline/monaco-portier.json';
+  if (!assets.has(urlPath) && !isOfflinePack) {
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  const filePath = join(root, isOfflinePack ? 'public' : '', urlPath.slice(1));
+  if (!existsSync(filePath)) {
     res.writeHead(404);
     res.end('Not found');
     return;

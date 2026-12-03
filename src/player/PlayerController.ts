@@ -122,11 +122,14 @@ export class PlayerController {
     const v = this.currentVehicle;
     const pos = v.getPosition();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(v.getQuaternion());
-    const exitPos = pos.clone().addScaledVector(right, -2.5);
+    const side = pos.clone().addScaledVector(right, -2.5);
+    const floorDistance = this.physics.castStaticRay({ x: side.x, y: pos.y + 0.8, z: side.z }, { x: 0, y: -1, z: 0 }, 2.5);
+    const exitPos = floorDistance === undefined ? pos : side;
+    const exitY = floorDistance === undefined ? pos.y + 0.45 : pos.y + 1.75 - floorDistance;
     v.driver = 'none';
     this.currentVehicle = null;
     this.body.setEnabled(true);
-    this.body.setTranslation({ x: exitPos.x, y: Math.max(1.2, exitPos.y + 0.4), z: exitPos.z }, true);
+    this.body.setTranslation({ x: exitPos.x, y: exitY, z: exitPos.z }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.mesh.visible = true;
   }
@@ -170,7 +173,8 @@ export class PlayerController {
     }
 
     const t = this.body.translation();
-    if (keys.has('Space') && Math.abs(vel.y) < 0.25 && t.y < 2.2) {
+    if (keys.has('Space') && Math.abs(vel.y) < 0.25 &&
+        this.physics.castStaticRay(t, { x: 0, y: -1, z: 0 }, 1.15) !== undefined) {
       this.body.setLinvel({ x: vel.x, y: 8.5, z: vel.z }, true);
     }
 
@@ -234,14 +238,19 @@ export class PlayerController {
       heightOffset = k === 'plane' ? 3.5 : k === 'tank' ? 3.2 : 2.3;
     }
 
+    const focus = target.clone().add(new THREE.Vector3(0, this.currentVehicle ? 0.9 : 0.55, 0));
     const desiredPos = new THREE.Vector3(
       target.x + Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * dist,
-      Math.max(1.2, target.y + heightOffset + Math.sin(this.cameraPitch) * dist),
+      target.y + heightOffset + Math.sin(this.cameraPitch) * dist,
       target.z + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist
     );
-
-    camera.position.lerp(desiredPos, Math.min(1, dt * 11));
-    camera.lookAt(target.x, target.y + (this.currentVehicle ? 1.1 : 0.75), target.z);
+    const direction = desiredPos.clone().sub(focus);
+    const distance = direction.length();
+    direction.normalize();
+    const hit = this.physics.castStaticRay(focus, direction, distance);
+    if (hit === undefined) camera.position.lerp(desiredPos, Math.min(1, dt * 11));
+    else camera.position.copy(focus).addScaledVector(direction, Math.max(0.12, hit - 0.2));
+    camera.lookAt(focus);
   }
 
   takeDamage(amount: number): boolean {
@@ -259,11 +268,11 @@ export class PlayerController {
     return false;
   }
 
-  respawn(): void {
+  respawn(x: number, y: number, z: number): void {
     this.wasted = false;
     this.hp = 100;
     this.armor = 50;
     this.cash = Math.max(0, this.cash - 150);
-    this.teleport(0, 2.5, 0);
+    this.teleport(x, y, z);
   }
 }

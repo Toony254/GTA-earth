@@ -23,6 +23,7 @@ export class CityMaterials {
   readonly park: THREE.MeshStandardNodeMaterial;
   readonly road: THREE.MeshStandardNodeMaterial;
   readonly roadLine: THREE.MeshStandardNodeMaterial;
+  readonly roadStructure = new THREE.MeshStandardNodeMaterial({ color: 0x62656a, roughness: 0.94 });
   readonly water: THREE.MeshStandardNodeMaterial;
   readonly building: THREE.MeshStandardNodeMaterial;
 

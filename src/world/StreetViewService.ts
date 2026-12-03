@@ -21,46 +21,25 @@ export class StreetViewService {
     }
   }
 
-  async fetchNearestStreetView(lat: number, lon: number, label: string): Promise<StreetViewPreview> {
+  async fetchNearestStreetView(lat: number, lon: number): Promise<{
+    lat: number; lon: number; imageUrl: string | null; id?: string; needsToken?: boolean;
+  }> {
+    const location = { lat, lon, imageUrl: null };
     const token = this.getSavedToken();
-    if (!token) {
-      return {
-        title: label,
-        subtitle: `OSM Location (${lat.toFixed(5)}, ${lon.toFixed(5)}) · Add Mapillary Token in City Menu for live street photos`,
-        imageUrl: null,
-        lat,
-        lon,
-      };
-    }
+    if (!token) return { ...location, needsToken: true };
 
     const delta = 0.0012;
     const bbox = `${lon - delta},${lat - delta},${lon + delta},${lat + delta}`;
-    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(token)}&fields=id,thumb_1024_url,captured_at&bbox=${bbox}&limit=1`;
-
+    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(token)}&fields=id,thumb_1024_url&bbox=${bbox}&limit=1`;
     try {
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) return location;
       const json = (await res.json()) as { data?: Array<{ id: string; thumb_1024_url?: string }> };
       const img = json.data?.[0];
-      if (img?.thumb_1024_url) {
-        return {
-          title: label,
-          subtitle: `Mapillary Street View #${img.id}`,
-          imageUrl: img.thumb_1024_url,
-          lat,
-          lon,
-        };
-      }
+      if (img?.thumb_1024_url) return { ...location, id: img.id, imageUrl: img.thumb_1024_url };
     } catch {
-      // fall through to metadata preview
+      // Keep the coordinate preview if street imagery cannot be reached.
     }
-
-    return {
-      title: label,
-      subtitle: `No street imagery found at (${lat.toFixed(4)}, ${lon.toFixed(4)})`,
-      imageUrl: null,
-      lat,
-      lon,
-    };
+    return location;
   }
 }

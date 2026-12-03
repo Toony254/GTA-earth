@@ -25,6 +25,7 @@ export interface BuildingData {
   width: number;
   depth: number;
   height: number;
+  heightSource?: 'osm-height' | 'osm-levels-estimate' | 'procedural';
   levels: number;
   colorSeed: number;
   name?: string;
@@ -36,7 +37,12 @@ export interface BuildingData {
 export interface RoadData {
   id: string;
   points: Array<[number, number]>;
+  nodeIds?: number[];
   width: number;
+  widthSource?: 'osm-width' | 'class-estimate' | 'procedural';
+  layer?: number;
+  bridge?: boolean;
+  tunnel?: boolean;
   kind: 'motorway' | 'primary' | 'secondary' | 'residential' | 'footway';
   oneway: boolean;
   name?: string;
@@ -61,11 +67,23 @@ export interface PoiData {
   enterable: boolean;
 }
 
+export interface TerrainGrid {
+  cols: number;
+  rows: number;
+  west: number;
+  north: number;
+  lonStep: number;
+  latStep: number;
+  heights: number[];
+  source: string;
+}
+
 export interface CityData {
   cityName: string;
   origin: LatLon;
   radiusMeters: number;
-  source: 'osm' | 'cache' | 'procedural';
+  source: 'osm' | 'osm-online' | 'cache' | 'procedural';
+  terrain?: TerrainGrid;
   buildings: BuildingData[];
   roads: RoadData[];
   areas: AreaData[];

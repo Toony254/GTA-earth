@@ -5,3 +5,8 @@ dist/
 *.log
 .env
 .env.*
+/osm-data/
+/task_plan.md
+/findings.md
+/progress.md
+__pycache__/

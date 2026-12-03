@@ -1,94 +1,105 @@
 import type { RoadData } from '../types';
+import { buildRoadProfiles, roadNodeKey, type RoadPoint } from './RoadElevation';
 
 export interface RoadNode {
   id: number;
   x: number;
+  y: number;
   z: number;
   neighbors: number[];
+  pedestrianNeighbors: number[];
 }
 
 export class RoadNetwork {
   readonly nodes: RoadNode[] = [];
   readonly drivableNodes: RoadNode[] = [];
   readonly pedestrianNodes: RoadNode[] = [];
+  private readonly drivableSegments: Array<[RoadPoint, RoadPoint]> = [];
 
-  constructor(roads: RoadData[]) {
-    const grid = new Map<string, number>();
-
-    const getOrAdd = (x: number, z: number): number => {
-      const gx = Math.round(x / 6);
-      const gz = Math.round(z / 6);
-      const key = `${gx},${gz}`;
-      const existing = grid.get(key);
-      if (existing !== undefined) return existing;
-      const id = this.nodes.length;
-      this.nodes.push({ id, x, z, neighbors: [] });
-      grid.set(key, id);
-      return id;
+  constructor(roads: RoadData[], profiles = buildRoadProfiles(roads)) {
+    const keys = new Map<string, RoadNode>();
+    const getOrAdd = (point: [number, number], y: number, osmId?: number): RoadNode => {
+      const [x, z] = point;
+      const key = roadNodeKey(point, osmId);
+      const existing = keys.get(key);
+      if (existing) return existing;
+      const node: RoadNode = { id: this.nodes.length, x, y, z, neighbors: [], pedestrianNeighbors: [] };
+      this.nodes.push(node);
+      keys.set(key, node);
+      return node;
+    };
+    const link = (edges: number[], to: RoadNode): void => {
+      if (!edges.includes(to.id)) edges.push(to.id);
     };
 
     for (const road of roads) {
-      const isFootway = road.kind === 'footway';
+      const profile = profiles.get(road) ?? [];
+      const heights = new Map(profile.map(([x, y, z]) => [roadNodeKey([x, z]), y]));
+      const canDrive = road.kind !== 'footway';
+      const canWalk = road.kind !== 'motorway';
+      if (canDrive) {
+        for (let i = 1; i < profile.length; i++) {
+          const a = profile[i - 1];
+          const b = profile[i];
+          if (a[0] !== b[0] || a[2] !== b[2]) this.drivableSegments.push([a, b]);
+        }
+      }
       for (let i = 0; i < road.points.length - 1; i++) {
-        const [x1, z1] = road.points[i];
-        const [x2, z2] = road.points[i + 1];
-        const dist = Math.hypot(x2 - x1, z2 - z1);
-        if (dist < 2) continue;
-
-        const a = getOrAdd(x1, z1);
-        const b = getOrAdd(x2, z2);
-        if (a === b) continue;
-
-        if (!this.nodes[a].neighbors.includes(b)) this.nodes[a].neighbors.push(b);
-        if (!road.oneway && !this.nodes[b].neighbors.includes(a)) {
-          this.nodes[b].neighbors.push(a);
+        const a = getOrAdd(road.points[i], heights.get(roadNodeKey(road.points[i])) ?? 0, road.nodeIds?.[i]);
+        const b = getOrAdd(road.points[i + 1], heights.get(roadNodeKey(road.points[i + 1])) ?? 0, road.nodeIds?.[i + 1]);
+        if (a === b || (a.x === b.x && a.z === b.z)) continue;
+        if (canDrive) {
+          link(a.neighbors, b);
+          if (!road.oneway) link(b.neighbors, a);
         }
-
-        if (!isFootway) {
-          this.drivableNodes.push(this.nodes[a]);
+        if (canWalk) {
+          link(a.pedestrianNeighbors, b);
+          link(b.pedestrianNeighbors, a);
         }
-        this.pedestrianNodes.push(this.nodes[a]);
       }
     }
+    this.drivableNodes.push(...this.nodes.filter((node) => node.neighbors.length > 0));
+    this.pedestrianNodes.push(...this.nodes.filter((node) => node.pedestrianNeighbors.length > 0));
+  }
+
+  private randomNode(pool: RoadNode[], nearX?: number, nearZ?: number, minDist = 0, maxDist = 450): RoadNode | null {
+    const candidates = nearX === undefined || nearZ === undefined ? pool : pool.filter((node) => {
+      const distance = Math.hypot(node.x - nearX, node.z - nearZ);
+      return distance >= minDist && distance <= maxDist;
+    });
+    return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
   }
 
   getRandomDrivableNode(nearX?: number, nearZ?: number, minDist = 0, maxDist = 450): RoadNode | null {
-    const pool = this.drivableNodes.length > 0 ? this.drivableNodes : this.nodes;
-    if (pool.length === 0) return null;
-
-    if (nearX === undefined || nearZ === undefined) {
-      return pool[Math.floor(Math.random() * pool.length)];
-    }
-
-    for (let tries = 0; tries < 24; tries++) {
-      const candidate = pool[Math.floor(Math.random() * pool.length)];
-      const d = Math.hypot(candidate.x - nearX, candidate.z - nearZ);
-      if (d >= minDist && d <= maxDist) return candidate;
-    }
-    return pool[Math.floor(Math.random() * pool.length)];
+    return this.randomNode(this.drivableNodes, nearX, nearZ, minDist, maxDist);
   }
 
-  getNextNeighbor(node: RoadNode, prevId?: number): RoadNode | null {
-    if (node.neighbors.length === 0) return null;
-    const filtered = node.neighbors.filter((id) => id !== prevId);
-    const list = filtered.length > 0 ? filtered : node.neighbors;
-    const nextId = list[Math.floor(Math.random() * list.length)];
-    return this.nodes[nextId] ?? null;
+  getRandomPedestrianNode(nearX?: number, nearZ?: number, minDist = 0, maxDist = 450): RoadNode | null {
+    return this.randomNode(this.pedestrianNodes, nearX, nearZ, minDist, maxDist);
   }
 
-  getNearestDrivablePoint(x: number, z: number): { x: number; z: number } {
-    const pool = this.drivableNodes.length > 0 ? this.drivableNodes : this.nodes;
-    if (pool.length === 0) return { x: 0, z: 0 };
-    let best = pool[0];
-    let bestDist = Infinity;
-    for (let i = 0; i < pool.length; i += Math.max(1, Math.floor(pool.length / 80))) {
-      const n = pool[i];
-      const d = Math.hypot(n.x - x, n.z - z);
-      if (d < bestDist) {
-        bestDist = d;
-        best = n;
+  getNextNeighbor(node: RoadNode, prevId?: number, mode: 'vehicle' | 'pedestrian' = 'vehicle'): RoadNode | null {
+    const edges = mode === 'vehicle' ? node.neighbors : node.pedestrianNeighbors;
+    const preferred = edges.filter((id) => id !== prevId);
+    const candidates = preferred.length > 0 ? preferred : edges;
+    return this.nodes[candidates[Math.floor(Math.random() * candidates.length)]] ?? null;
+  }
+
+  getNearestDrivablePoint(x: number, z: number, y = 0): { x: number; y: number; z: number } {
+    let best = { x, y, z };
+    let bestDistanceSq = Infinity;
+    for (const [[ax, ay, az], [bx, by, bz]] of this.drivableSegments) {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / (dx * dx + dy * dy + dz * dz)));
+      const point = { x: ax + dx * t, y: ay + dy * t, z: az + dz * t };
+      const distanceSq = (point.x - x) ** 2 + (point.y - y) ** 2 + (point.z - z) ** 2;
+      if (distanceSq < bestDistanceSq) {
+        bestDistanceSq = distanceSq;
+        best = point;
       }
     }
-    return { x: best.x, z: best.z };
+    return best;
   }
 }

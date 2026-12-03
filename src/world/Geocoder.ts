@@ -2,6 +2,14 @@ import type { CityPreset } from '../types';
 
 export const CITY_PRESETS: CityPreset[] = [
   {
+    id: 'portier',
+    name: 'Monaco · Portier',
+    country: 'Monaco',
+    lat: 43.7410657,
+    lon: 7.4299690,
+    tagline: 'Boulevard du Larvotto over Avenue des Spélugues',
+  },
+  {
     id: 'shibuya',
     name: 'Tokyo · Shibuya',
     country: 'Japan',
@@ -66,11 +74,11 @@ export interface SearchCandidate {
 }
 
 export function parseCoordinateQuery(query: string): SearchCandidate | null {
-  const match = query.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+  const match = query.trim().match(/^([+-]?\d+(?:\.\d+)?)\s*[,，;；\s]\s*([+-]?\d+(?:\.\d+)?)$/);
   if (!match) return null;
   const lat = Number(match[1]);
   const lon = Number(match[2]);
-  if (Number.isNaN(lat) || Number.isNaN(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) >= 90 || Math.abs(lon) > 180) {
     return null;
   }
   return {
@@ -80,26 +88,15 @@ export function parseCoordinateQuery(query: string): SearchCandidate | null {
   };
 }
 
-export async function searchCityNominatim(query: string): Promise<SearchCandidate[]> {
+export async function searchLocalPlaces(query: string): Promise<SearchCandidate[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
 
   const coords = parseCoordinateQuery(trimmed);
   if (coords) return [coords];
 
-  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(trimmed)}`;
-  const res = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Geocoder error: ${res.status}`);
-  }
-  const rows = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
-  return rows.map((r) => ({
-    displayName: r.display_name,
-    lat: Number(r.lat),
-    lon: Number(r.lon),
-  }));
+  const params = new URLSearchParams({ q: trimmed });
+  const res = await fetch(`/api/osm/places?${params}`, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`Local place search failed (${res.status})`);
+  return (await res.json()) as SearchCandidate[];
 }

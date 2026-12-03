@@ -8,15 +8,21 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "preview": "node scripts/preview.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "export:monaco": "node scripts/export-monaco.mjs",
+    "import:terrain": "node scripts/import-terrain.mjs",
     "vite:dev": "vite",
     "vite:build": "tsc && vite build"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.19.3",
+    "clipper2-ts": "^3.0.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "esbuild": "^0.25.12",
+    "pngjs": "^7.0.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0"
   }
