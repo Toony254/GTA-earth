@@ -1,0 +1,73 @@
+export type TimeOfDay = 'day' | 'sunset' | 'night';
+export type WeatherKind = 'clear' | 'rain';
+export type VehicleKind = 'sports' | 'sedan' | 'police' | 'tank' | 'plane' | 'helicopter';
+export type WeaponKind = 'fist' | 'pistol' | 'smg' | 'rpg';
+export type PoiKind = 'bank' | 'shop' | 'police' | 'garage' | 'hospital' | 'aeroway';
+
+export interface LatLon {
+  lat: number;
+  lon: number;
+}
+
+export interface CityPreset {
+  id: string;
+  name: string;
+  country: string;
+  lat: number;
+  lon: number;
+  tagline: string;
+}
+
+export interface BuildingData {
+  id: string;
+  polygon: Array<[number, number]>; // [x, z] in local meters
+  center: [number, number];
+  width: number;
+  depth: number;
+  height: number;
+  levels: number;
+  colorSeed: number;
+  name?: string;
+  amenity?: string;
+  shop?: string;
+  poiKind?: PoiKind;
+}
+
+export interface RoadData {
+  id: string;
+  points: Array<[number, number]>;
+  width: number;
+  kind: 'motorway' | 'primary' | 'secondary' | 'residential' | 'footway';
+  oneway: boolean;
+  name?: string;
+}
+
+export interface AreaData {
+  id: string;
+  polygon: Array<[number, number]>;
+  kind: 'water' | 'park';
+}
+
+export interface PoiData {
+  id: string;
+  kind: PoiKind;
+  name: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  lat: number;
+  lon: number;
+  enterable: boolean;
+}
+
+export interface CityData {
+  cityName: string;
+  origin: LatLon;
+  radiusMeters: number;
+  source: 'osm' | 'cache' | 'procedural';
+  buildings: BuildingData[];
+  roads: RoadData[];
+  areas: AreaData[];
+  pois: PoiData[];
+}

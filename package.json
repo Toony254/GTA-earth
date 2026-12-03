@@ -1,0 +1,23 @@
+{
+  "name": "gta-earth",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Open-source any-city GTA sandbox powered by Three.js WebGPU, TSL, Rapier3D, and OpenStreetMap",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/preview.mjs",
+    "vite:dev": "vite",
+    "vite:build": "tsc && vite build"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

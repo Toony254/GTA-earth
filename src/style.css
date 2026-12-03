@@ -1,0 +1,640 @@
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
+
+:root {
+  --gta-pink: #ff2e88;
+  --gta-cyan: #00e5ff;
+  --gta-gold: #ffd166;
+  --gta-green: #38e54d;
+  --gta-red: #ff3b3b;
+  --gta-blue: #2979ff;
+  --panel-bg: rgba(10, 14, 22, 0.78);
+  --panel-border: rgba(255, 255, 255, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #070a10;
+  color: #f4f6fb;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#game-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* Crosshair */
+#crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+#crosshair.active {
+  opacity: 0.9;
+}
+
+#crosshair::before,
+#crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+}
+
+#crosshair::before {
+  left: 8px;
+  top: 0;
+  width: 2px;
+  height: 18px;
+}
+
+#crosshair::after {
+  top: 8px;
+  left: 0;
+  height: 2px;
+  width: 18px;
+}
+
+/* Top-Right GTA Stats */
+.hud-stats {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.hud-cash {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 38px;
+  line-height: 1;
+  color: var(--gta-green);
+  letter-spacing: 1.5px;
+}
+
+.hud-stars {
+  display: flex;
+  gap: 5px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.hud-star {
+  color: rgba(255, 255, 255, 0.18);
+  transition: color 0.15s, transform 0.15s;
+}
+
+.hud-star.lit {
+  color: var(--gta-gold);
+  filter: drop-shadow(0 0 6px rgba(255, 209, 102, 0.75));
+}
+
+.hud-star.evading {
+  animation: starFlash 0.55s infinite alternate;
+}
+
+@keyframes starFlash {
+  from { color: var(--gta-gold); opacity: 1; }
+  to { color: rgba(255, 255, 255, 0.25); opacity: 0.45; }
+}
+
+.hud-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 196px;
+  background: rgba(8, 12, 20, 0.55);
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(8px);
+}
+
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bar-label {
+  width: 24px;
+  color: #b7c2d6;
+}
+
+.bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  transition: width 0.12s ease;
+}
+
+.bar-fill.hp { background: linear-gradient(90deg, #ff3b3b, #38e54d); }
+.bar-fill.armor { background: linear-gradient(90deg, #2979ff, #00e5ff); }
+
+.hud-weapon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-bg);
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hud-weapon-slot {
+  color: var(--gta-cyan);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Top-Left City & Engine Status */
+.hud-city-pill {
+  position: fixed;
+  top: 18px;
+  left: 20px;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(12px);
+  padding: 8px 14px;
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.city-badge-title {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 20px;
+  letter-spacing: 1px;
+  color: #fff;
+}
+
+.city-badge-sub {
+  font-size: 11px;
+  color: #9aa8c2;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.backend-chip {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  background: rgba(0, 229, 255, 0.16);
+  color: var(--gta-cyan);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+}
+
+.backend-chip.webgl {
+  background: rgba(255, 209, 102, 0.16);
+  color: var(--gta-gold);
+  border-color: rgba(255, 209, 102, 0.4);
+}
+
+.btn-pill {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 8px;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn-pill:hover {
+  background: rgba(255, 46, 136, 0.25);
+  border-color: var(--gta-pink);
+}
+
+/* Bottom-Left Minimap */
+.minimap-wrap {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  width: 210px;
+  height: 210px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 14, 22, 0.85);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.minimap-wrap.wanted-flash {
+  animation: radarSiren 0.55s infinite alternate;
+}
+
+@keyframes radarSiren {
+  from { border-color: rgba(255, 59, 59, 0.9); box-shadow: 0 0 18px rgba(255, 59, 59, 0.45); }
+  to { border-color: rgba(41, 121, 255, 0.9); box-shadow: 0 0 18px rgba(41, 121, 255, 0.45); }
+}
+
+#minimap-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.minimap-label {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  color: rgba(255, 255, 255, 0.78);
+  text-shadow: 0 1px 3px #000;
+}
+
+/* Bottom-Right Vehicle Gauge */
+.vehicle-hud {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(10px);
+  padding: 10px 16px;
+  border-radius: 12px;
+}
+
+.vehicle-hud.visible {
+  display: flex;
+}
+
+.vehicle-name {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--gta-pink);
+}
+
+.vehicle-speed {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 42px;
+  line-height: 0.95;
+  color: #fff;
+}
+
+.vehicle-speed span {
+  font-size: 15px;
+  color: #9aa8c2;
+  margin-left: 4px;
+}
+
+/* Center Action Prompt & Toast */
+.action-prompt {
+  position: fixed;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(10, 14, 22, 0.86);
+  border: 1px solid var(--gta-cyan);
+  color: #fff;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  box-shadow: 0 6px 24px rgba(0, 229, 255, 0.25);
+  display: none;
+}
+
+.action-prompt.visible {
+  display: block;
+}
+
+.mission-banner {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 32px;
+  letter-spacing: 2px;
+  color: var(--gta-gold);
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.9);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+  text-align: center;
+}
+
+.mission-banner.visible {
+  opacity: 1;
+}
+
+/* Quick Spawn / Controls Strip */
+.controls-hint {
+  position: fixed;
+  bottom: 20px;
+  left: 246px;
+  background: rgba(10, 14, 22, 0.68);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #c8d2e6;
+  max-width: 440px;
+  backdrop-filter: blur(8px);
+}
+
+.controls-hint kbd {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: #fff;
+}
+
+/* Modal: City Selector & Sandbox Menu */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 15, 0.78);
+  backdrop-filter: blur(14px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.modal-backdrop.open {
+  display: flex;
+}
+
+.city-modal {
+  width: min(760px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #0d1320;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.modal-title {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 34px;
+  letter-spacing: 1.5px;
+  background: linear-gradient(90deg, var(--gta-pink), var(--gta-cyan));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.search-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.search-input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: #fff;
+  font-size: 14px;
+  outline: none;
+}
+
+.search-input:focus {
+  border-color: var(--gta-cyan);
+}
+
+.btn-primary {
+  cursor: pointer;
+  background: linear-gradient(135deg, var(--gta-pink), #ff6b35);
+  border: none;
+  color: #fff;
+  font-weight: 700;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.1);
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  gap: 9px;
+  margin-bottom: 18px;
+}
+
+.preset-card {
+  cursor: pointer;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #fff;
+  transition: transform 0.12s, border-color 0.15s, background 0.15s;
+}
+
+.preset-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gta-cyan);
+  background: rgba(0, 229, 255, 0.08);
+}
+
+.preset-card strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+.preset-card span {
+  font-size: 11px;
+  color: #8f9db8;
+}
+
+.modal-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #8f9db8;
+  margin: 12px 0 8px;
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.search-result-item {
+  cursor: pointer;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.25);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #fff;
+  text-align: left;
+  font-size: 13px;
+}
+
+.search-result-item:hover {
+  background: rgba(0, 229, 255, 0.18);
+}
+
+/* Loading Overlay */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 10, 16, 0.88);
+  backdrop-filter: blur(12px);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  z-index: 40;
+  pointer-events: auto;
+}
+
+.loading-overlay.visible {
+  display: flex;
+}
+
+.spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--gta-pink);
+  border-right-color: var(--gta-cyan);
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.wasted-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(140, 0, 20, 0.35);
+  backdrop-filter: grayscale(80%) blur(2px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 35;
+}
+
+.wasted-overlay.visible {
+  display: flex;
+}
+
+.wasted-text {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: 86px;
+  letter-spacing: 6px;
+  color: #ff2e4c;
+  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.9);
+}
+
+/* Street View Preview Card */
+.streetview-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 120px;
+  width: 260px;
+  background: var(--panel-bg);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  border-radius: 12px;
+  padding: 10px;
+  display: none;
+  pointer-events: auto;
+  backdrop-filter: blur(10px);
+}
+
+.streetview-toast.visible {
+  display: block;
+}
+
+.streetview-toast img {
+  width: 100%;
+  height: 130px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin-top: 6px;
+}
