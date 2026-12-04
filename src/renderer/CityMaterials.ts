@@ -112,10 +112,9 @@ export class CityMaterials {
     return material;
   }
 
-  setEnvironment(timeMode: 'day' | 'sunset' | 'night', rain: boolean): void {
-    const nightVal = timeMode === 'night' ? 1.0 : timeMode === 'sunset' ? 0.55 : 0.0;
-    this.nightUniform.value = nightVal;
-    this.wetnessUniform.value = rain ? 1.0 : 0.0;
+  setEnvironment(night: number, wetness: number): void {
+    this.nightUniform.value = night;
+    this.wetnessUniform.value = wetness;
   }
 
   static makeGlowNodeMaterial(hex: number, intensity = 1.6): THREE.MeshStandardNodeMaterial {

@@ -1,5 +1,5 @@
-export type TimeOfDay = 'day' | 'sunset' | 'night';
-export type WeatherKind = 'clear' | 'rain';
+export type TimeOfDay = 'auto' | 'day' | 'sunset' | 'night';
+export type WeatherKind = 'auto' | 'clear' | 'cloudy' | 'rain';
 export type VehicleKind = 'sports' | 'sedan' | 'police' | 'tank' | 'plane' | 'helicopter';
 export type WeaponKind = 'fist' | 'pistol' | 'smg' | 'rpg';
 export type PoiKind = 'bank' | 'shop' | 'police' | 'garage' | 'hospital' | 'aeroway';

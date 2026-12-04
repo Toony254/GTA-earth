@@ -84,8 +84,9 @@ export class HudManager {
   private streetViewEl!: HTMLElement;
   private muteBtnEl!: HTMLButtonElement;
 
-  private currentTime: TimeOfDay = 'sunset';
-  private currentWeather: WeatherKind = 'clear';
+  private currentTime: TimeOfDay = 'auto';
+  private currentWeather: WeatherKind = 'auto';
+  private clockMinute = -1;
   private bannerTimeout = 0;
   private city: CityData | null = null;
   private loadingText: Text = () => t('initializing');
@@ -209,13 +210,19 @@ export class HudManager {
             <button class="btn-pill" data-spawn="helicopter" data-i18n="spawnHelicopter"></button>
           </div>
 
-          <div class="modal-section-label" data-i18n="weather"></div>
-          <div class="toolbar-row">
-            <button class="btn-pill" data-time="day" data-i18n="day"></button>
-            <button class="btn-pill" data-time="sunset" data-i18n="sunset"></button>
-            <button class="btn-pill" data-time="night" data-i18n="night"></button>
-            <button class="btn-pill" data-weather="clear" data-i18n="clear"></button>
-            <button class="btn-pill" data-weather="rain" data-i18n="rain"></button>
+          <div class="modal-section-label"><span id="time-mode-label" data-i18n="timeOfDay"></span> · <time id="game-clock" datetime="16:30">16:30</time></div>
+          <div class="toolbar-row" role="group" aria-labelledby="time-mode-label">
+            <button class="btn-pill" data-time="auto" data-i18n="autoTime" aria-pressed="true"></button>
+            <button class="btn-pill" data-time="day" data-i18n="day" aria-pressed="false"></button>
+            <button class="btn-pill" data-time="sunset" data-i18n="sunset" aria-pressed="false"></button>
+            <button class="btn-pill" data-time="night" data-i18n="night" aria-pressed="false"></button>
+          </div>
+          <div class="modal-section-label" id="weather-mode-label" data-i18n="weather"></div>
+          <div class="toolbar-row" role="group" aria-labelledby="weather-mode-label">
+            <button class="btn-pill" data-weather="auto" data-i18n="autoWeather" aria-pressed="true"></button>
+            <button class="btn-pill" data-weather="clear" data-i18n="clear" aria-pressed="false"></button>
+            <button class="btn-pill" data-weather="cloudy" data-i18n="cloudy" aria-pressed="false"></button>
+            <button class="btn-pill" data-weather="rain" data-i18n="rain" aria-pressed="false"></button>
           </div>
 
           <div class="modal-section-label" data-i18n="tokenLabel"></div>
@@ -354,19 +361,15 @@ export class HudManager {
       });
     });
 
-    document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.currentTime = btn.dataset.time as TimeOfDay;
+    for (const mode of ['time', 'weather'] as const) {
+      const buttons = this.root.querySelectorAll<HTMLButtonElement>('[data-' + mode + ']');
+      for (const btn of buttons) btn.addEventListener('click', () => {
+        if (mode === 'time') this.currentTime = btn.dataset.time as TimeOfDay;
+        else this.currentWeather = btn.dataset.weather as WeatherKind;
+        for (const other of buttons) other.setAttribute('aria-pressed', String(other === btn));
         this.cb.onSetEnvironment(this.currentTime, this.currentWeather);
       });
-    });
-
-    document.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.currentWeather = btn.dataset.weather as WeatherKind;
-        this.cb.onSetEnvironment(this.currentTime, this.currentWeather);
-      });
-    });
+    }
 
     document.getElementById('btn-save-token')!.addEventListener('click', () => {
       const tokenInput = document.getElementById('mapillary-token-input') as HTMLInputElement;
@@ -374,6 +377,16 @@ export class HudManager {
       this.tokenSaved = true;
       this.renderTokenStatus();
     });
+  }
+
+  setClock(hour: number): void {
+    const minute = Math.floor(hour * 60);
+    if (minute === this.clockMinute) return;
+    this.clockMinute = minute;
+    const time = this.root.querySelector<HTMLTimeElement>('#game-clock')!;
+    const text = String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+    time.dateTime = text;
+    time.textContent = text;
   }
 
   get isModalOpen(): boolean {

@@ -272,6 +272,11 @@ html, body, #app {
   transition: background 0.15s, border-color 0.15s;
 }
 
+.btn-pill[aria-pressed="true"] {
+  border-color: #77d5f5;
+  color: #c2efff;
+}
+
 .btn-pill:hover {
   background: rgba(255, 46, 136, 0.25);
   border-color: var(--gta-pink);

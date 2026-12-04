@@ -152,6 +152,7 @@ export class Game {
   private applyCity(cityData: CityData): void {
     this.city = cityData;
     this.projection = new GeoProjection(cityData.origin);
+    this.gfx.setLatitude(cityData.origin.lat);
     const terrain = cityData.terrain ? new DistrictTerrain(cityData.terrain, cityData.origin) : undefined;
     const profiles = buildRoadProfiles(cityData.roads, terrain?.height);
     this.network = new RoadNetwork(cityData.roads, profiles);
@@ -380,7 +381,8 @@ export class Game {
 
   private loop = (): void => {
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const elapsed = (now - this.lastTime) / 1000;
+    const dt = Math.min(0.05, elapsed);
     this.lastTime = now;
 
     if (!this.city) {
@@ -509,7 +511,8 @@ export class Game {
     this.player.updateCamera(this.gfx.camera, dt);
     this.builder.animatePortals(now / 1000);
     if (!this.interiors.isInside) this.builder.updateDetail(playerPos.x, playerPos.z);
-    this.gfx.updateFrame(playerPos.x, playerPos.z, dt);
+    this.gfx.updateFrame(playerPos.x, playerPos.z, Math.min(0.25, elapsed), playerPos.y, this.interiors.isInside);
+    this.hud.setClock(this.gfx.environment.hour);
     this.sound.updateSiren(this.npcs.wantedStars > 0 && !this.interiors.isInside, dt);
 
     // 5. Update Context Prompt & HUD

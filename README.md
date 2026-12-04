@@ -54,6 +54,12 @@ Open <http://127.0.0.1:4173> to preview the build. Publish `dist/` on an HTTPS s
 | `Tab` | Open the menu for maps, vehicles, weather, time, and language. |
 | `V` / `M` | Open the optional street-photo preview / toggle sound. |
 
+## Time and weather
+
+Time and weather are both **Auto** by default. A full in-game day takes about 20 minutes of play. The HUD shows the in-game time; the sun and shadows move with it, and streetlights and windows light up at dusk. Weather cycles between clear, cloudy, and rainy conditions. Cloud cover, fog, and rain change gradually, and streets stay wet for a while after the rain stops.
+
+Press **Tab** to set time (day, sunset, or night) and weather (clear, cloudy, or rain) independently, or switch either one back to **Auto**. These settings work in online and offline districts. Sun direction uses the district latitude in an approximate equinox model; the clock and weather are simulated, not live local conditions.
+
 ## Coverage and attribution
 
 - The game loads one district at a time, about 580 m around the selected point. Available roads, buildings, and points of interest depend on the source and local coverage. Public providers have usage limits. Elevation coverage and quality vary by location.
